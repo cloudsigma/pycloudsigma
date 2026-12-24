@@ -2,7 +2,7 @@
 
 Use `cloudsigma` to manage servers, drives, networks and subscriptions through
 [CloudSigma API 2.0](https://docs.cloudsigma.com/en/latest/). This guide covers
-**SDK v3, an unreleased candidate**. The API version in URLs stays `2.0`.
+**SDK 3.0.0**. The API version in URLs stays `2.0`.
 
 [What's new](https://github.com/cloudsigma/pycloudsigma/blob/master/CHANGELOG.md) ·
 [Moving from 2.x](https://github.com/cloudsigma/pycloudsigma/blob/master/MIGRATION-3.md) ·
@@ -10,19 +10,27 @@ Use `cloudsigma` to manage servers, drives, networks and subscriptions through
 
 ## Install
 
-Use a fresh virtual environment with CPython **3.10, 3.11 or 3.12**. To try
-v3, run these commands from the root of a reviewed source checkout (POSIX):
+Use a fresh virtual environment with CPython **3.10, 3.11 or 3.12**. If
+upgrading from 2.x, review the [breaking changes](https://github.com/cloudsigma/pycloudsigma/blob/master/MIGRATION-3.md)
+first, especially transport defaults and the removal of legacy routers.
+
+Download `cloudsigma-3.0.0-py3-none-any.whl` and `SHA256SUMS` from the
+[v3.0.0 GitHub release](https://github.com/cloudsigma/pycloudsigma/releases/tag/v3.0.0).
+From the download directory on Linux, check the wheel before installing:
 
 ```sh
 python3.12 -m venv .venv
 . .venv/bin/activate
-python -m pip install .
-python -c 'import cloudsigma; print(cloudsigma.__version__)'
+grep -F '  cloudsigma-3.0.0-py3-none-any.whl' SHA256SUMS | sha256sum --check - &&
+  python -m pip install ./cloudsigma-3.0.0-py3-none-any.whl
+python -m pip check
+python -c 'import cloudsigma; print(cloudsigma.__version__)'  # 3.0.0
 ```
 
-For the **published** package instead, run `python -m pip install cloudsigma`
-in a separate environment. [PyPI](https://pypi.org/project/cloudsigma/) lists
-2.0.0 at the time of writing; that install does not provide these v3 examples.
+Alternatively, **only if** [PyPI](https://pypi.org/project/cloudsigma/#history)
+lists version 3.0.0, install it with `python -m pip install 'cloudsigma==3.0.0'`.
+An unpinned install may select a different version. For a source build, see
+[packaging](https://github.com/cloudsigma/pycloudsigma/blob/master/docs/packaging.md).
 
 ## Read one page of servers
 
@@ -153,7 +161,7 @@ poll indefinitely or delete data. They are not the offline test suite.
 without provider credentials. The [API map](https://github.com/cloudsigma/pycloudsigma/blob/master/api_contract/README.md)
 links documented operations to SDK methods, including inherited methods.
 Offline tests check request and response behavior, not live availability or
-permissions. The [PR gate](https://github.com/cloudsigma/pycloudsigma/blob/master/docs/next-pr-gate.md)
+permissions. The required [PR gate](https://github.com/cloudsigma/pycloudsigma/blob/master/docs/next-pr-gate.md)
 pairs a synthetic run of the proposed SDK with independent read-only NEXT
 checks from trusted `master` code. [Post-merge acceptance](https://github.com/cloudsigma/pycloudsigma/blob/master/docs/live-acceptance.md)
 is separate and can create billable resources.
