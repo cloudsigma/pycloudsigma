@@ -10,7 +10,20 @@ yet modelled by the SDK.
 
 from __future__ import absolute_import
 
+import re
+from uuid import UUID
+
 from cloudsigma.resource import ResourceBase
+
+
+def _editable_copy(value):
+    """Copy a JSON definition without echoing unchanged write-only values."""
+    if isinstance(value, dict):
+        return {key: _editable_copy(item) for key, item in value.items()
+                if key not in ('password', 'pre_shared_key', 'preshared_key', 'private_key')}
+    if isinstance(value, list):
+        return [_editable_copy(item) for item in value]
+    return value
 
 
 class VirtualRouter(ResourceBase):
@@ -23,6 +36,79 @@ class VirtualRouter(ResourceBase):
     """
 
     resource_name = 'virtual_routers'
+
+    def _router_url(self, virtual_router_uuid):
+        if (not isinstance(virtual_router_uuid, str)
+                or not re.fullmatch(r'[a-zA-Z0-9_-]+', virtual_router_uuid)):
+            raise ValueError('expected a single router identifier')
+        return self._get_url() + virtual_router_uuid + '/'
+
+    def packages(self, *, otp=None):
+        """Read the account's package catalogue and subscription slots."""
+        return self.c.get_raw(self._get_url() + 'packages/', otp=otp)
+
+    def resource_profile(self, virtual_router_uuid, *, otp=None):
+        """Read the effective resource profile; this does not resize a router."""
+        return self.c.get_raw(self._router_url(virtual_router_uuid) + 'resource-profile/', otp=otp)
+
+    def service_capabilities(self, virtual_router_uuid, *, otp=None):
+        """Read this router's effective feature support and limits."""
+        return self.c.get_raw(self._router_url(virtual_router_uuid) + 'service-capabilities/', otp=otp)
+
+    def _router_action(self, virtual_router_uuid, action, data, *, otp=None):
+        # Keep top-level operation IDs even if the response also has objects.
+        return self.c.post_raw(self._router_url(virtual_router_uuid) + 'action/', data,
+                               query_params={'do': action}, otp=otp)
+
+    def start(self, virtual_router_uuid, *, otp=None):
+        """Request startup. Acceptance does not imply readiness."""
+        return self._router_action(virtual_router_uuid, 'start', {}, otp=otp)
+
+    def stop(self, virtual_router_uuid, *, otp=None):
+        """Request a stop. Wait for it to finish before starting or deleting."""
+        return self._router_action(virtual_router_uuid, 'stop', {}, otp=otp)
+
+    def bind_subscription(self, virtual_router_uuid, subscription_id, *,
+                          expected_workflow_revision, otp=None):
+        """Bind an eligible subscription using the current workflow revision."""
+        if type(subscription_id) is not int or type(expected_workflow_revision) is not int:
+            raise ValueError('subscription_id and expected_workflow_revision must be integers')
+        return self._router_action(virtual_router_uuid, 'bind_subscription', {
+            'subscription_id': subscription_id,
+            'expected_workflow_revision': expected_workflow_revision,
+        }, otp=otp)
+
+    def ha_status(self, virtual_router_uuid, *, otp=None):
+        """Read HA state and operation history for the logical router."""
+        return self.c.get_raw(self._router_url(virtual_router_uuid) + 'ha/', otp=otp)
+
+    def reconcile_ha(self, virtual_router_uuid, *, request_uuid, operation_uuid, otp=None):
+        """Recheck a blocked operation using its exact ID and a fresh request ID."""
+        for value in (request_uuid, operation_uuid):
+            if not isinstance(value, str):
+                raise ValueError('expected UUID strings')
+            UUID(value)
+        return self.c.post_raw(self._router_url(virtual_router_uuid) + 'ha/', {
+            'action': 'reconcile', 'request_uuid': request_uuid,
+            'operation_uuid': operation_uuid,
+        }, otp=otp)
+
+    @staticmethod
+    def prepare_update(router):
+        """Copy a full single-router GET into an editable, version-guarded PUT body.
+
+        Edit the returned configuration, then call update with the same router
+        ID. Never use a partial projection. This does not fetch, merge or save.
+        """
+        if (not isinstance(router, dict) or not isinstance(router.get('type'), str)
+                or not router['type'] or not isinstance(router.get('configuration'), dict)
+                or not router['configuration']):
+            raise ValueError('expected a full router with type and configuration')
+        version = router.get('desired_configuration_version')
+        if type(version) is not int or version < 0:
+            raise ValueError('expected a non-negative integer desired_configuration_version')
+        return {'type': router['type'], 'configuration': _editable_copy(router['configuration']),
+                'desired_configuration_version': version}
 
     def create_definition(self, data, query_params=None, *, otp=None):
         """Create a router from the documented bare configuration body."""
