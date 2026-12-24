@@ -1,9 +1,16 @@
 # NEXT pre-merge qualification
 
-Require **both** `next/live-read` (commit status on the PR **head**) and
-`NEXT candidate contract` (Actions check), in addition to the existing offline,
-analysis and review requirements. Installing YAML does **not** enable branch
-protection. Do not merge on a green banner alone. See the rollout below.
+The [master ruleset](https://github.com/cloudsigma/pycloudsigma/rules/30438214)
+requires a pull request, an up-to-date branch and **both** of these results:
+
+- `NEXT candidate contract` — check from GitHub Actions (App `15368`).
+- `next/live-read` — commit status on the exact PR **head**, matched by name
+  only. Another authorized status writer could supply the same name.
+
+The rule targets only `master`, has no bypass actors and requires zero
+approvals. Still review changes and check offline tests and analysis before
+merging. GitHub does not enforce the 30-minute evidence limit or prove which
+workflow produced a green result. Verify the pair below.
 
 ## What the pair establishes
 
@@ -139,6 +146,7 @@ SINCE=$(date -u -d '66 days ago' +%F) # GNU date
 gh api --paginate "repos/$R/actions/workflows/next-live.yml/runs?event=workflow_run&created=%3E%3D$SINCE&per_page=100&exclude_pull_requests=true" --jq '.workflow_runs[]|[.display_title,.run_number,.id,.run_attempt,.status,.conclusion,.run_started_at,.updated_at]'
 gh api "repos/$R/actions/runs/$RUN" --jq '[.display_title,.run_number,.id,.run_attempt,.status,.conclusion,.run_started_at,.updated_at]'
 gh api "repos/$R/actions/runs/$RUN/attempts/$ATTEMPT/jobs" --jq '.jobs[]|[.name,.head_sha,.conclusion,[.steps[]|[.name,.conclusion]]]'
+gh pr checks "$PR" -R "$R" --required
 gh pr checks "$PR" -R "$R"
 ```
 
@@ -149,56 +157,40 @@ pressure. Coordinate any manual account use separately. Never interrupt an
 active owned-resource lifecycle. Verify tag and drive cleanup and absence
 before releasing the account. Only trusted `master` runs may dispatch live QA.
 
-## Installation and enforcement plan
+## If a required result is missing, stale or failed
 
-1. **Bootstrap only:** the predecessor `b7dccc4820ee541dce5a7e48c5b0b53117da9fa0`
-   does not contain the downstream workflow. The first PR's normal candidate
-   check is **synthetic only**. Do not require a nonexistent status, self-post
-   a green or interpret candidate success as empirical success. Independently
-   review the exact head and privileged code. An authorized operator must lock
-   the QA slot and run an
-   external, independently trusted read-only harness **outside** the candidate
-   checkout/venv. Pin the five recipes above in that harness, not by importing
-   candidate files. Verify PR/base/head before and after, compare the finite
-   results to the independently run exact-head synthetic wheel test, retain
-   only time, revisions, version and pass/fail. No PR code, PR dependencies or
-   build artifacts on the credentialed host. Require this proof and existing
-   gates before a guarded merge. Requalify on changes. Confirm automatic
-   post-merge acceptance and cleanup.
-2. **Protect credentials before trusting same-repo writers.** A modified
-   same-repo workflow can reference repository-wide secrets regardless of
-   step scoping. Limit write access and review every workflow, CI helper and
-   build change. With administrator approval create a protected environment
-   limited to the *branch* `master` (no tags, PR refs or wildcards), verify
-   the actual default ref, stage the same secret names there, bind **only**
-   `probe` and the two post-merge QA jobs in a reviewed change, verify access
-   and deny PR refs, then remove repository copies and rotate. Prefer a
-   dedicated least-privilege read account when available. No bot secret copies.
-   This patch does not configure environments, secrets, protections or Apps.
-3. **Real canary:** after installation, open a useful second PR, without
-   changing the recipe. First prove a deliberate SDK query mismatch fails
-   the candidate, blocks the reads and yields no live success. Then fix
-   it on a new head. Verify pending → success and
-   attempt links, provider-error blocking in an isolated rehearsal, stale-head
-   and re-run rejection (including lower-number cancellations), full replay on title-only edit, retarget, draft,
-   [fork approval](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks)
-   and [Dependabot](https://docs.github.com/en/code-security/reference/supply-chain-security/troubleshoot-dependabot/dependabot-on-actions)
-   behavior. Confirm effective API permissions and status creator; do not
-   assume bot-initiated runs receive secrets or write access. Never copy QA
-   secrets to Dependabot, loosen policies or execute PR code in the trusted job, even after approval.
-   Check both head and synthetic merge SHA and the actual merge box; GitHub
-   can prefer test-merge results. If binding fails, block rollout and fix the
-   binding, not the test. Do not enable a merge queue without `merge_group`.
-4. **Only after proof and authorization:** protect `master`, require PRs,
-   strict up-to-date branches, review of sensitive files, no bypass, the
-   existing gates plus both names above. Verify a negative and a positive
-   merge decision and pin observed source Apps where supported. A shared
-   Actions author is not a workflow identity; malicious writers can imitate
-   a context or skip a job. Use an independently administered gate App or
-   enforced trusted workflow and a freshness-aware merge controller for
-   adversarial writers. Until that is proved, retain the manual evidence
-   check above. Roll back by halting merges and reverting by reviewed PR,
-   not by bypassing checks or disclosing secrets.
+1. Check the current head, base and Actions tab. If `master` advanced, update
+   the branch and qualify the new head. Resolve conflicts or missing run
+   approvals. A missing status may not appear in `gh pr checks --required`;
+   compare against **both** names above.
+2. Inspect the candidate build and replay first. Fix failures on a new head.
+   For a green candidate, follow the matching `workflow_run` on `master`,
+   including queue state, binding checks, probe and final reporter. Check the
+   status history on the PR head, not the privileged jobs on `master`.
+3. Wait for active attempts to settle. Escalate permission, provider or
+   receipt problems to a maintainer. After resolution, rerun **all** jobs of
+   the latest candidate for fresh evidence. Halt merges if binding remains
+   unclear; never bypass the rule or post a replacement status.
+
+## Trust boundaries
+
+Fork and Dependabot behavior is unproven. Do not assume approval grants
+secret access or write permissions. Never copy QA secrets to bots or run PR
+code in a privileged job. Do not enable a merge queue without `merge_group`.
+
+**Protect credentials before trusting same-repo writers.** A modified
+same-repo workflow can reference repository-wide secrets regardless of
+step scoping. Limit write access and review every workflow, CI helper and
+build change. With administrator approval create a protected environment
+limited to the *branch* `master` (no tags, PR refs or wildcards), verify
+the actual default ref, stage the same secret names there, bind **only**
+`probe` and the two post-merge QA jobs in a reviewed change, verify access
+and deny PR refs, then remove repository copies and rotate. Prefer a
+dedicated least-privilege read account when available. No bot secret copies.
+
+Actions identity alone cannot prevent a malicious writer from imitating a
+check or skipping work. For adversarial writers, use an independently managed
+gate App or enforced trusted workflow and a freshness-aware merge controller.
 
 References: [target security](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target),
 [commit statuses](https://docs.github.com/en/rest/commits/statuses),
