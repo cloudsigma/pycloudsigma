@@ -1,6 +1,7 @@
 """Probe required QA reads independently without following redirects or printing bodies."""
 
 import json
+import logging
 import os
 import sys
 import time
@@ -17,6 +18,7 @@ ALLOWED_ENDPOINT = 'https://next.cloudsigma.com/api/2.0/'
 USERNAME = os.environ.get('CLOUDSIGMA_QA_USERNAME')
 PASSWORD = os.environ.get('CLOUDSIGMA_QA_PASSWORD')
 
+CONFIG_MESSAGE = 'QA credentials and the fixed Next QA endpoint are required'
 ROUTES = (
     ('api_root', ''),
     ('capabilities', 'capabilities/'),
@@ -36,7 +38,7 @@ def _router_page(response):
 
 
 def _shape(response):
-    """Return a non-sensitive shape summary for a JSON response."""
+    """Private diagnostics; Content-Type must not reach the public receipt."""
     content_type = response.headers.get('Content-Type', '')
     if 'json' not in content_type.lower():
         return {'content_type': content_type or None}
@@ -62,7 +64,7 @@ def probe(session=None):
         return {
             'status': 'failed',
             'error_type': 'ConfigurationError',
-            'message': 'QA credentials and the fixed Next QA endpoint are required',
+            'message': CONFIG_MESSAGE,
             'checks': [],
         }
     client = session or requests.Session()
@@ -124,10 +126,55 @@ def probe(session=None):
     }
 
 
+def _public_result(result):
+    """Keep the private probe's headers out of stdout, including nested shape."""
+    public = {'status': result['status'], 'checks': []}
+    if result.get('endpoint') == ALLOWED_ENDPOINT:
+        public['endpoint'] = ALLOWED_ENDPOINT
+    if 'failed' in result:
+        public['failed'] = result['failed']
+    if result.get('error_type') == 'ConfigurationError':
+        public.update(error_type='ConfigurationError', message=CONFIG_MESSAGE)
+    for item in result['checks']:
+        # Names and paths come only from ROUTES, not from response URLs.
+        name = item['name']
+        check = {'name': name, 'path': dict(ROUTES)[name], 'status': item['status'],
+                 'elapsed_ms': item['elapsed_ms']}
+        if 'location_present' in item:
+            check['location_present'] = item['location_present'] is True
+        code = item.get('status_code')
+        if type(code) is int and 100 <= code <= 599:
+            check['status_code'] = code
+        if 'error_type' in item:
+            kind = item['error_type']
+            known = ('Timeout', 'ReadTimeout', 'ConnectTimeout', 'SSLError',
+                     'ConnectionError', 'ProxyError', 'ChunkedEncodingError')
+            check['error_type'] = kind if kind in known else 'RequestException'
+        if 'shape' in item:
+            shape = item['shape']
+            check['shape'] = {key: shape[key] for key in ('count', 'key_count')
+                              if key in shape}
+            if shape.get('json') == 'invalid':
+                check['shape']['json'] = 'invalid'
+            if shape.get('type') in ('dict', 'list', 'str', 'int', 'float',
+                                     'bool', 'NoneType'):
+                check['shape']['type'] = shape['type']
+        public['checks'].append(check)
+    return public
+
+
 def main():
-    result = probe()
+    # Transport warnings can include URLs and malformed response headers.
+    previous = logging.root.manager.disable
+    logging.disable(logging.CRITICAL)
+    try:
+        result = _public_result(probe())
+    except Exception:
+        result = {'status': 'failed', 'error_type': 'ProbeError', 'checks': []}
+    finally:
+        logging.disable(previous)
     print(json.dumps(result, sort_keys=True))
-    return 1 if result['status'] == 'failed' else 0
+    return 0 if result['status'] == 'passed' else 1
 
 
 if __name__ == '__main__':

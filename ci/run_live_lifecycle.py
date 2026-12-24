@@ -4,7 +4,9 @@ This runner deliberately does not discover the legacy acceptance suite. In
 particular its tag setup removes account-wide resources. Only the fresh IDs
 acknowledged by this process are eligible for mutation or cleanup here.
 """
+import hashlib
 import json
+import logging
 import os
 import signal
 import sys
@@ -15,6 +17,7 @@ ENDPOINT = 'https://next.cloudsigma.com/api/2.0/'
 DRIVE_SIZE = 1024 ** 3
 POLL_ATTEMPTS = 8
 POLL_INTERVAL = 2
+AMBIGUOUS_CREATE = 'create outcome or ownership is not established'
 
 
 class AcceptanceError(Exception):
@@ -162,20 +165,25 @@ def run_scenario(resource, scenario='tags', *, attempts=POLL_ATTEMPTS,
         _read_until(resource, identity, names, scenario, updated_name,
                     attempts, sleep)
         result['checks'].append('read_updated')
-        result['status'] = 'passed'
     except Exception as exc:
         result['failure'] = _safe_error(exc)
         if creation_started and identity is None:
             result['cleanup'] = {
                 'status': 'manual_review_required',
-                'reason': 'create outcome or ownership is not established',
+                'reason': AMBIGUOUS_CREATE,
             }
     finally:
         if identity is not None:
             try:
                 result['cleanup'] = _cleanup(
                     resource, identity, names, scenario, attempts, sleep)
-                result['checks'].append('delete_and_confirm_absence')
+                cleanup = result['cleanup']
+                # Already absent is idempotent cleanup, not CRUD evidence.
+                if (cleanup.get('status') == 'deleted'
+                        and cleanup.get('absence_confirmed') is True):
+                    result['checks'].append('delete_and_confirm_absence')
+                    if 'failure' not in result:
+                        result['status'] = 'passed'
             except Exception as exc:
                 result['status'] = 'failed'
                 result['cleanup'] = {
@@ -183,11 +191,49 @@ def run_scenario(resource, scenario='tags', *, attempts=POLL_ATTEMPTS,
     return result
 
 
+def _public_error(value):
+    # Neither exception strings nor arbitrary class names belong in CI logs.
+    kind = value.get('error_type')
+    known = ('AcceptanceError', 'AcceptanceInterrupted', 'OwnershipError',
+             'ApiClientError', 'AuthError', 'ClientError', 'PermissionError',
+             'ServerError', 'ConnectionError', 'Timeout', 'ConnectTimeout',
+             'ReadTimeout', 'SSLError', 'ValueError', 'JSONDecodeError')
+    result = {'error_type': kind if kind in known else 'Exception'}
+    code = value.get('status_code')
+    if type(code) is int and 100 <= code <= 599:
+        result['status_code'] = code
+    return result
+
+
+def _emit_public(value):
+    """Project both private recovery events and final results onto JSONL."""
+    # These fields are generated locally, never copied from a provider object.
+    receipt = {key: value[key] for key in ('scenario', 'run_name', 'phase',
+                                          'status', 'checks') if key in value}
+    if 'resource_id' in value:
+        # Only run_scenario's validated, acknowledged canonical UUID reaches here.
+        identity = value['resource_id'].encode('ascii')
+        receipt['resource_sha256'] = hashlib.sha256(identity).hexdigest()
+    if 'failure' in value:
+        receipt['failure'] = _public_error(value['failure'])
+    if 'cleanup' in value:
+        cleanup = value['cleanup']
+        public = {'status': cleanup['status']}
+        if 'absence_confirmed' in cleanup:
+            public['absence_confirmed'] = cleanup['absence_confirmed'] is True
+        if 'error_type' in cleanup:
+            public.update(_public_error(cleanup))
+        if 'reason' in cleanup:
+            public['reason'] = AMBIGUOUS_CREATE
+        receipt['cleanup'] = public
+    print(json.dumps(receipt, sort_keys=True), flush=True)
+
+
 def _interrupted(signum, frame):
     raise AcceptanceInterrupted('termination requested')
 
 
-def main(environ=None):
+def _run(environ):
     environ = os.environ if environ is None else environ
     if (environ.get('CLOUDSIGMA_QA_ALLOW_MUTATIONS') != 'true'
             or environ.get('CLOUDSIGMA_QA_ENDPOINT', ENDPOINT) != ENDPOINT
@@ -205,25 +251,35 @@ def main(environ=None):
     common = dict(api_endpoint=ENDPOINT,
                   username=environ['CLOUDSIGMA_QA_USERNAME'],
                   password=environ['CLOUDSIGMA_QA_PASSWORD'],
-                  login_method='basic', timeout=(5, 10), trust_env=False)
+                  login_method='basic', timeout=(5, 10), trust_env=False,
+                  request_log_level='')
     previous = signal.signal(signal.SIGTERM, _interrupted)
     results = []
     try:
         for scenario in scenarios:
             factory = resource.Tags if scenario == 'tags' else resource.Drive
-            result = run_scenario(
-                factory(**common), scenario,
-                emit=lambda value: print(json.dumps(value, sort_keys=True),
-                                         flush=True))
+            result = run_scenario(factory(**common), scenario, emit=_emit_public)
             results.append(result)
-            # Persist each completed scenario in logs, including manual recovery
-            # identity, before running another scenario. No response is emitted.
-            print(json.dumps(result, sort_keys=True), flush=True)
+            _emit_public(result)
             if result['status'] != 'passed':
                 break
     finally:
         signal.signal(signal.SIGTERM, previous)
     return 0 if all(item['status'] == 'passed' for item in results) else 1
+
+
+def main(environ=None):
+    # Transport warnings can include URLs and malformed response headers.
+    previous = logging.root.manager.disable
+    logging.disable(logging.CRITICAL)
+    try:
+        return _run(environ)
+    except Exception:
+        # Unexpected setup/transport errors must not escape as tracebacks.
+        print(json.dumps({'status': 'failed', 'error_type': 'RunnerError'}))
+        return 1
+    finally:
+        logging.disable(previous)
 
 
 if __name__ == '__main__':

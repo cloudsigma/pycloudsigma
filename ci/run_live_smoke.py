@@ -5,6 +5,7 @@ or websocket operations. It emits only check names, result state and
 HTTP error status; response bodies and credentials are never printed.
 """
 import json
+import logging
 import os
 import sys
 
@@ -28,7 +29,7 @@ def _shape(value):
     return {'type': type(value).__name__}
 
 
-def main():
+def _run():
     if not USERNAME or not PASSWORD:
         print(json.dumps({
             'status': 'failed',
@@ -42,6 +43,7 @@ def main():
         'password': PASSWORD,
         'login_method': 'basic',
         'timeout': 15,
+        'request_log_level': '',
     }
     checks = []
 
@@ -80,6 +82,16 @@ def main():
         'failed': len(failed),
     }, sort_keys=True))
     return 1 if failed else 0
+
+
+def main():
+    # Keep transport warnings (including URLs/headers) out of the job log.
+    previous = logging.root.manager.disable
+    logging.disable(logging.CRITICAL)
+    try:
+        return _run()
+    finally:
+        logging.disable(previous)
 
 
 if __name__ == '__main__':
