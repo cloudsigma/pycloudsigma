@@ -12,6 +12,14 @@ from cloudsigma import errors
 from cloudsigma.generic import get_client, WebsocketClient, GenericClient
 
 
+def _upload_session():
+    # A fresh Session has no borrowed auth, cookies, challenge hooks or retry
+    # adapters. Never consult .netrc or environment proxies for upload bytes.
+    session = requests.Session()
+    session.trust_env = False
+    return session
+
+
 class ResourceBase(object):
     resource_name = None
     _client_class = None
@@ -378,7 +386,11 @@ class Drive(ResourceBase):
             'Content-Type': 'application/octet-stream',
             'Accept': 'application/json'
         }
-        return requests.post(self.c._get_full_url(link), data=data, headers=headers)
+        # The short-lived link itself authorizes this write. Keep the raw
+        # Response contract, including returning redirects without following.
+        with _upload_session() as session:
+            return session.post(self.c._get_full_url(link), data=data, headers=headers,
+                                timeout=self.c.timeout, allow_redirects=False)
 
 
 class InitUpload(ResourceBase):

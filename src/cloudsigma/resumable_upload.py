@@ -1,4 +1,6 @@
-from .resource import Drive, ResourceBase
+from .conf import config
+from .generic import GenericClient
+from .resource import Drive, ResourceBase, _upload_session
 import os
 import math
 import random
@@ -138,17 +140,29 @@ class Upload(_UploadWorkers, ResourceBase):
             progress_callback(self.uploaded_size, self.file_size)
         :param progress_report_interval:
             Seconds between *progress_callback* calls. Default is 1 second.
-        :param generic_client_kwars:
-            Keyword arguments for the GeneriClient __init__
+        :param generic_client_kwargs:
+            GenericClient options. Only Basic or no authentication, with
+            SDK-owned sessions and trust_env=False, are supported.
         :return:
         """
-        self.generic_client_kwargs = generic_client_kwargs or {}
-        super(Upload, self).__init__(**self.generic_client_kwargs)
+        self.chunk_size = chunk_size
+        self.n_threads = n_threads
+        self._configure_workers(cancel_event, deadline)
+        self._remaining(1)
+        # Resolve and pin the mode *before* constructing either client:
+        # session construction can log in with OTP; Digest can replay a POST.
+        options = dict(generic_client_kwargs or {})
+        if options.get('login_method') is None:
+            options['login_method'] = config.get('login_method', GenericClient.LOGIN_METHOD_BASIC)
+        if options['login_method'] not in (GenericClient.LOGIN_METHOD_BASIC, GenericClient.LOGIN_METHOD_NONE):
+            raise ValueError('resumable upload supports only basic or none authentication')
+        if (config.get('client') or options.get('session') is not None
+                or options.get('trust_env', False) is not False):
+            raise ValueError('resumable upload requires the default client, SDK-owned sessions and trust_env=False')
+        self.generic_client_kwargs = options
         self.drive_uuid = drive_uuid
         self._drive_size = None
         self.image_path = image_path
-        self.chunk_size = chunk_size
-        self.n_threads = n_threads
         self.file_size = os.path.getsize(self.image_path)
         self.create_data = {
             'name': drive_name or 'Upload_{:%Y-%m-%d %H:%M:%S}'.format(
@@ -156,7 +170,6 @@ class Upload(_UploadWorkers, ResourceBase):
             'media': drive_media,
             'size': self.file_size
         }
-        self.dc = Drive(**self.generic_client_kwargs)
         self.queue = queue.Queue()
         self.finished = False
         self.progress_lock = threading.RLock()
@@ -172,13 +185,16 @@ class Upload(_UploadWorkers, ResourceBase):
         self.request_timeout = request_timeout
         self.max_attempts = max_attempts
         self.retry_delay = retry_delay
-        self._configure_workers(cancel_event, deadline)
+        self._remaining(1)
+        super(Upload, self).__init__(**options)
+        self.dc = Drive(**options)
 
     @property
     def remote_size(self):
         if self._drive_size:
             return self._drive_size
 
+        self._remaining(1)
         drive = self.dc.get(self.drive_uuid)
         self._drive_size = drive['size']
 
@@ -252,14 +268,16 @@ class Upload(_UploadWorkers, ResourceBase):
             'resumableIdentifier': name,
             'resumableFilename': name,
         }
-        kwargs = dict(auth=(self.c.username, self.c.password),
-                      headers={'user-agent': 'CloudSigma turlo client'},
-                      allow_redirects=False)
+        kwargs = self.c._get_req_args()
+        # Preserve the client's auth, explicit proxies and response hooks, but
+        # let Requests choose the multipart boundary and use the chunk budget.
+        del kwargs['headers']['content-type']
         sent = False
         for attempt in range(1, self.max_attempts + 1):
             try:
-                probe = requests.get(url, params=fields,
-                                     timeout=self._remaining(self.request_timeout), **kwargs)
+                with _upload_session() as session:
+                    kwargs['timeout'] = self._remaining(self.request_timeout)
+                    probe = session.get(url, params=fields, **kwargs)
                 if 200 <= probe.status_code < 300:
                     return
                 if probe.status_code != 404:
@@ -273,8 +291,9 @@ class Upload(_UploadWorkers, ResourceBase):
                 if len(data) != real_chunk_size:
                     raise UploadError('Image truncated during upload')
                 sent = True
-                response = requests.post(url, files=list(fields.items()) + [('file', data)],
-                                         timeout=self._remaining(self.request_timeout), **kwargs)
+                with _upload_session() as session:
+                    kwargs['timeout'] = self._remaining(self.request_timeout)
+                    response = session.post(url, files=list(fields.items()) + [('file', data)], **kwargs)
                 if not 200 <= response.status_code < 300:
                     raise UploadError('Wrong status {} returned for request {}:{}:{}'.format(
                         response.status_code, chunk_number, chunk_offset, real_chunk_size))

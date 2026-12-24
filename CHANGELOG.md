@@ -16,7 +16,8 @@ switching. This candidate targets CPython 3.10–3.12 and CloudSigma API 2.0.
   without changing legacy unwrapping.
 - **Images:** [direct raw upload, bounded download and upload CLI](README.md#transfer-drive-images),
   plus [chunk recovery](docs/upload.md) that probes uncertain sends rather
-  than blindly repeating them.
+  than blindly repeating them. Resumable uploads enforce Basic or no auth;
+  legacy chunk links no longer follow redirects or inherit environment credentials.
 - **Modern virtual routers:** [lifecycle, HA and versioned saves](docs/virtual-router-lifecycle.md),
   [IPsec](docs/virtual-router-vpn.md), [backups, policy, NAT, OpenVPN users and diagnostics](docs/virtual-router-actions.md),
   [traffic reporting, exports and private profiles](docs/virtual-router-exports.md).
