@@ -33,3 +33,6 @@ jobs:
       - name: Offline finite suite
         timeout-minutes: 3
         run: python -I -B ci/run_offline.py
+      - name: Offline extended suite (reviewed test IDs)
+        timeout-minutes: 3
+        run: python -I -B ci/run_extended.py
