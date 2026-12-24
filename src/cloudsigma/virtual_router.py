@@ -13,7 +13,24 @@ from __future__ import absolute_import
 import re
 from uuid import UUID
 
+from cloudsigma.errors import ApiClientError
 from cloudsigma.resource import ResourceBase
+
+
+def _check_version(version):
+    if type(version) is not int or version < 0:
+        raise ValueError('expected a non-negative integer desired_configuration_version')
+
+
+def _check_uuid(value):
+    if not isinstance(value, str):
+        raise ValueError('expected a UUID string')
+    UUID(value)
+
+
+def _check_name(value):
+    if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9._-]{2,63}', value):
+        raise ValueError('invalid mapping name or OpenVPN username')
 
 
 def _editable_copy(value):
@@ -60,6 +77,113 @@ class VirtualRouter(ResourceBase):
         return self.c.post_raw(self._router_url(virtual_router_uuid) + 'action/', data,
                                query_params={'do': action}, otp=otp)
 
+    def list_backups(self, virtual_router_uuid, *, otp=None):
+        """List saved configuration backups, preserving the response envelope."""
+        return self.c.get_raw(self._router_url(virtual_router_uuid) + 'backups/', otp=otp)
+
+    def create_backup(self, virtual_router_uuid, name, *, request_id,
+                      desired_configuration_version, otp=None):
+        """Create a configuration backup with a fresh caller-generated request UUID."""
+        _check_uuid(request_id)
+        _check_version(desired_configuration_version)
+        return self._router_action(virtual_router_uuid, 'create_backup', {
+            'name': name, 'request_id': request_id,
+            'desired_configuration_version': desired_configuration_version,
+        }, otp=otp)
+
+    def restore_backup(self, virtual_router_uuid, backup_uuid, *,
+                       desired_configuration_version, otp=None):
+        """Submit a restore; retain the returned safety backup ID and verify apply."""
+        _check_uuid(backup_uuid)
+        _check_version(desired_configuration_version)
+        return self._router_action(virtual_router_uuid, 'restore_backup', {
+            'backup_uuid': backup_uuid,
+            'desired_configuration_version': desired_configuration_version,
+        }, otp=otp)
+
+    def delete_backup(self, virtual_router_uuid, backup_uuid, *, otp=None):
+        """Delete one listed configuration backup, not the router."""
+        _check_uuid(backup_uuid)
+        return self._router_action(virtual_router_uuid, 'delete_backup', {
+            'backup_uuid': backup_uuid,
+        }, otp=otp)
+
+    def policy_objects(self, virtual_router_uuid, *, otp=None):
+        """Read the reusable policy object catalogue and its bindings."""
+        return self.c.get_raw(self._router_url(virtual_router_uuid) + 'policy-objects/', otp=otp)
+
+    def edit_policy_objects(self, virtual_router_uuid, operation, *,
+                            desired_configuration_version, otp=None, **fields):
+        """Submit one create, replace, clone, import, delete or bindings operation."""
+        _check_version(desired_configuration_version)
+        required = {
+            'create': {'object'}, 'replace': {'object_uuid', 'object'},
+            'clone': {'object_uuid', 'name'}, 'import': {'catalogue'},
+            'delete': {'object_uuids'}, 'bindings': {'bindings'},
+        }
+        if required.get(operation) != set(fields) or any(v is None for v in fields.values()):
+            raise ValueError('unsupported policy operation or incorrect fields')
+        if 'object' in fields and not isinstance(fields['object'], dict):
+            raise ValueError('expected a policy object')
+        if operation == 'create' and 'uuid' in fields['object']:
+            raise ValueError('policy object UUID is assigned on creation')
+        if 'object_uuid' in fields:
+            _check_uuid(fields['object_uuid'])
+        if operation == 'delete':
+            if not isinstance(fields['object_uuids'], list) or not fields['object_uuids']:
+                raise ValueError('expected a non-empty list of object UUIDs')
+            for value in fields['object_uuids']:
+                _check_uuid(value)
+        return self._router_action(virtual_router_uuid, 'edit_policy_objects', {
+            'operation': operation, 'desired_configuration_version': desired_configuration_version,
+            **fields,
+        }, otp=otp)
+
+    def add_nat_address_forward(self, virtual_router_uuid, name, *, external_address,
+                                target_address, otp=None):
+        """Add or update a named address mapping and enable NAT/address forwarding."""
+        _check_name(name)
+        return self._router_action(virtual_router_uuid, 'add_nat_address_forward', {
+            'name': name, 'external_address': external_address, 'target_address': target_address,
+        }, otp=otp)
+
+    def remove_nat_address_forward(self, virtual_router_uuid, name, *, otp=None):
+        """Remove a single address mapping by name."""
+        _check_name(name)
+        return self._router_action(virtual_router_uuid, 'remove_nat_address_forward',
+                                   {'name': name}, otp=otp)
+
+    def add_openvpn_user(self, virtual_router_uuid, username, *, password, otp=None):
+        """Create a managed user or rotate that user's write-only password."""
+        _check_name(username)
+        if not isinstance(password, str) or not 12 <= len(password) <= 256:
+            raise ValueError('expected a password of 12 to 256 characters')
+        try:
+            return self._router_action(virtual_router_uuid, 'add_openvpn_user', {
+                'username': username, 'password': password,
+            }, otp=otp)
+        except ApiClientError as exc:
+            # A provider validation error might echo the submitted password.
+            raise type(exc)('OpenVPN user request failed', exc.status_code, exc.request_id) from None
+
+    def remove_openvpn_user(self, virtual_router_uuid, username, *, otp=None):
+        """Remove one managed OpenVPN user."""
+        _check_name(username)
+        return self._router_action(virtual_router_uuid, 'remove_openvpn_user',
+                                   {'username': username}, otp=otp)
+
+    def routing_status(self, virtual_router_uuid, *, otp=None):
+        """Read running routing state."""
+        return self.c.get_raw(self._router_url(virtual_router_uuid) + 'routing/status/', otp=otp)
+
+    def application_catalogue(self, virtual_router_uuid, *, otp=None):
+        """Read the router's application control catalogue."""
+        return self.c.get_raw(self._router_url(virtual_router_uuid) + 'application-catalogue/', otp=otp)
+
+    def domain_filtering_report(self, virtual_router_uuid, *, otp=None):
+        """Read the domain filtering report without changing policy."""
+        return self.c.get_raw(self._router_url(virtual_router_uuid) + 'domain-filtering/report/', otp=otp)
+
     def start(self, virtual_router_uuid, *, otp=None):
         """Request startup. Acceptance does not imply readiness."""
         return self._router_action(virtual_router_uuid, 'start', {}, otp=otp)
@@ -105,8 +229,7 @@ class VirtualRouter(ResourceBase):
                 or not router['configuration']):
             raise ValueError('expected a full router with type and configuration')
         version = router.get('desired_configuration_version')
-        if type(version) is not int or version < 0:
-            raise ValueError('expected a non-negative integer desired_configuration_version')
+        _check_version(version)
         return {'type': router['type'], 'configuration': _editable_copy(router['configuration']),
                 'desired_configuration_version': version}
 
