@@ -11,10 +11,12 @@ yet modelled by the SDK.
 from __future__ import absolute_import
 
 import re
+from datetime import datetime
 from uuid import UUID
 
 from cloudsigma.errors import ApiClientError
 from cloudsigma.resource import ResourceBase
+from cloudsigma.router_exports import download, event_query
 
 
 def _check_version(version):
@@ -183,6 +185,63 @@ class VirtualRouter(ResourceBase):
     def domain_filtering_report(self, virtual_router_uuid, *, otp=None):
         """Read the domain filtering report without changing policy."""
         return self.c.get_raw(self._router_url(virtual_router_uuid) + 'domain-filtering/report/', otp=otp)
+
+    def traffic_reporting(self, virtual_router_uuid, *, otp=None):
+        """Read retention settings, including the revision for the next update."""
+        return self.c.get_raw(self._router_url(virtual_router_uuid) + 'traffic-reporting/', otp=otp)
+
+    def update_traffic_reporting(self, virtual_router_uuid, *, expected_revision, enabled,
+                                 retention_days, max_events, otp=None):
+        """Replace reporting settings once. A 409 requires a fresh read and review."""
+        if (type(expected_revision) is not int or expected_revision < 0 or type(enabled) is not bool
+                or type(retention_days) is not int or not 1 <= retention_days <= 30
+                or type(max_events) is not int or not 1000 <= max_events <= 100000):
+            raise ValueError('invalid traffic reporting settings')
+        return self.c.put(self._router_url(virtual_router_uuid) + 'traffic-reporting/', {
+            'expected_revision': expected_revision, 'enabled': enabled,
+            'retention_days': retention_days, 'max_events': max_events,
+        }, otp=otp)
+
+    def traffic_summary(self, virtual_router_uuid, *, since=None, until=None, top=10, otp=None):
+        """Summarize retained traffic, optionally between zoned ISO 8601 timestamps."""
+        if type(top) is not int or not 1 <= top <= 50:
+            raise ValueError('top must be an integer from 1 to 50')
+        params = {'top': top}
+        for key, value in (('since', since), ('until', until)):
+            if value is not None:
+                if (not isinstance(value, str) or datetime.fromisoformat(
+                        value.removesuffix('Z') + ('+00:00' if value.endswith('Z') else '')
+                ).tzinfo is None):
+                    raise ValueError('expected ISO 8601 timestamp with timezone')
+                params[key] = value
+        return self.c.get_raw(self._router_url(virtual_router_uuid) + 'traffic-reporting/summary/',
+                              query_params=params, otp=otp)
+
+    def traffic_events(self, virtual_router_uuid, *, after=0, limit=200, source=None,
+                       application=None, action=None, otp=None):
+        """Read one JSON page without unwrapping events or discarding gap metadata."""
+        params = event_query(after, limit, source, application, action, 'json')
+        page = self.c.get_raw(self._router_url(virtual_router_uuid) + 'traffic-reporting/events/',
+                              query_params=params, otp=otp)
+        if (not isinstance(page, dict) or type(page.get('has_more')) is not bool
+                or type(page.get('next_cursor')) is not int or page['next_cursor'] < 0
+                or (page['has_more'] and page['next_cursor'] <= after)):
+            raise ApiClientError('invalid traffic event cursor')
+        return page
+
+    def export_traffic_events(self, virtual_router_uuid, *, format, max_bytes, after=0, limit=200,
+                              source=None, application=None, action=None, otp=None):
+        """Download one CSV or NDJSON page and return a TrafficExport with gap counters."""
+        if format not in ('csv', 'ndjson'):
+            raise ValueError('expected csv or ndjson')
+        params = event_query(after, limit, source, application, action, format)
+        return download(self.c, self._router_url(virtual_router_uuid) + 'traffic-reporting/events/',
+                        format, max_bytes, otp, params)
+
+    def download_openvpn_profile(self, virtual_router_uuid, *, max_bytes, otp=None):
+        """Return private OpenVPN client profile bytes. Never log or share them."""
+        return download(self.c, self._router_url(virtual_router_uuid) + 'openvpn/profile/',
+                        'profile', max_bytes, otp)
 
     def start(self, virtual_router_uuid, *, otp=None):
         """Request startup. Acceptance does not imply readiness."""
