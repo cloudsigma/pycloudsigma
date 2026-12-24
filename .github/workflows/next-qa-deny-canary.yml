@@ -1,0 +1,15 @@
+name: next-qa branch policy canary
+on:
+  push:
+    branches: [sdk24x/env-deny]
+
+permissions: {}
+
+jobs:
+  policy-gate:
+    runs-on: ubuntu-latest
+    environment:
+      name: next-qa
+    steps:
+      - name: Harmless policy canary
+        run: echo next-qa-policy-canary && true
