@@ -4,6 +4,7 @@ from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 from io import StringIO
+import json
 import os
 import unittest
 from unittest.mock import patch
@@ -14,9 +15,10 @@ from ci import next_status
 
 BASE, HEAD, MERGE = 'b' * 40, 'c' * 40, 'd' * 40
 START = datetime(2026, 12, 1, tzinfo=timezone.utc)
-ARGS = ['7', HEAD, BASE, 'operator']
+ARGS = ['7', HEAD, BASE, 'rjcloudsigma']
+READ = gate.get
 REPO = dict(id=gate.REPO_ID, full_name=gate.REPO, default_branch='master')
-ACTOR = dict(id=71, login='operator', type='User')
+ACTOR = dict(id=8023624, login='rjcloudsigma', type='User')
 SUCCESS = dict(status='completed', conclusion='success')
 
 
@@ -118,6 +120,38 @@ class FreshnessTests(unittest.TestCase):
         self.assertEqual(self.calls.count('/actions/runs/22/attempts/2/jobs?per_page=100'), 2)
         self.assertEqual(self.calls.count('/actions/runs/35/attempts/3/jobs?per_page=100'), 2)
         self.assertFalse(any('/contents/' in path or '/logs' in path for path in self.calls))
+
+    def test_anonymous_full_sweeps_and_second_pass_failure(self):
+        # Exercise the real transport, with only the HTTPS boundary replaced.
+        with patch.dict(os.environ, {}, clear=True), patch.object(gate.http.client, 'HTTPSConnection') as connect:
+            connection = connect.return_value
+            reply = connection.getresponse.return_value
+            reply.status = 200
+            reply.getheader.side_effect = {'Date': format_datetime(self.clock)}.get
+
+            def read(limit):
+                method, url = connection.request.call_args.args
+                self.assertEqual(method, 'GET')
+                self.assertNotIn('Authorization', connection.request.call_args.kwargs['headers'])
+                self.assertEqual(limit, 4_000_001)
+                return json.dumps(self.api(url.removeprefix('/repos/' + gate.REPO))).encode()
+
+            reply.read.side_effect = read
+            gate.get.side_effect = READ
+            self.run_cli(0)
+            self.assertEqual(self.calls.count(''), 2)
+            self.assertEqual(self.calls.count('/actions/runs/35/attempts/3/jobs?per_page=100'), 2)
+            half = len(self.calls) // 2
+            connection.reset_mock()
+            reply.status = 200
+            connection.getresponse.side_effect = [reply] * half + [type('RateLimit', (), {'status': 429})()]
+            self.run_cli()
+            self.assertEqual(connection.request.call_count, half + 1)
+
+    def test_consistent_wrong_coordinator_id_or_login_is_rejected(self):
+        for changes in ({'id': 8023625}, {'login': 'rjcloudsigma-other'}):
+            with self.subTest(changes=changes), patch.dict(ACTOR, changes):
+                self.run_cli()
 
     def test_expiry_skew_margin_and_future(self):
         for age, result in ((1769, 0), (1770, 1), (1800, 1), (1801, 1), (75, 1), (-31, 1)):
@@ -237,8 +271,8 @@ class FreshnessTests(unittest.TestCase):
         self.run_cli()
 
     def test_no_write_mode_or_untrusted_arguments(self):
-        for args in (['finish'], ['pending'], [*ARGS, 'success'], ['7', 'x', BASE, 'operator'],
-                     ['../', HEAD, BASE, 'operator'], ['7', HEAD, BASE, 'untrusted-text/']):
+        for args in (['finish'], ['pending'], [*ARGS, 'success'], ['7', 'x', BASE, 'rjcloudsigma'],
+                     ['../', HEAD, BASE, 'rjcloudsigma'], ['7', HEAD, BASE, 'untrusted-text/']):
             self.run_cli(args=args)
         self.assertFalse(self.calls)
 
@@ -252,7 +286,7 @@ class ReadTransportTests(unittest.TestCase):
             reply.status = 200
             reply.read.return_value = b'{}'
             for drift in (-30, 30, -31, 31):
-                reply.getheader.return_value = format_datetime(START + timedelta(seconds=drift))
+                reply.getheader.side_effect = {'Date': format_datetime(START + timedelta(seconds=drift))}.get
                 if abs(drift) <= 30:
                     self.assertEqual(gate.get('/pulls/7'), {})
                 else:
@@ -264,4 +298,32 @@ class ReadTransportTests(unittest.TestCase):
             self.assertTrue(all(call.args == ('api.github.com',) for call in connect.call_args_list))
             self.assertTrue(all(call.args == ('GET', '/repos/cloudsigma/pycloudsigma/pulls/7')
                                 for call in connection.request.call_args_list))
+            self.assertTrue(all(call.kwargs['headers']['Authorization'] == 'Bearer synthetic'
+                                for call in connection.request.call_args_list))
             self.assertEqual(connection.close.call_count, 5)
+
+    def test_anonymous_fail_closed_and_no_sensitive_output(self):
+        with patch.dict(os.environ, {}, clear=True), patch.object(gate, 'now', return_value=START), \
+                patch.object(gate.http.client, 'HTTPSConnection') as connect:
+            connection = connect.return_value
+            reply = connection.getresponse.return_value
+            for status, headers, body in (
+                    (302, {}, b''), (401, {}, b''), (403, {}, b''), (429, {}, b''), (500, {}, b''),
+                    (200, {'Retry-After': '10'}, b'{}'), (200, {'X-RateLimit-Remaining': '0'}, b'{}'),
+                    (200, {'Date': 'untrusted-text'}, b'{}'), (200, {}, b'untrusted-text'),
+                    (200, {}, b'x' * 4_000_001)):
+                with self.subTest(status=status, headers=headers):
+                    connection.reset_mock()
+                    reply.status = status
+                    reply.getheader.side_effect = {'Date': format_datetime(START), **headers}.get
+                    reply.read.return_value = body
+                    out, err = StringIO(), StringIO()
+                    with redirect_stdout(out), redirect_stderr(err):
+                        self.assertEqual(gate.main(ARGS), 1)
+                    self.assertEqual(out.getvalue(), '')
+                    self.assertEqual(err.getvalue(), 'NEXT blocked: missing, changed, conflicting or stale evidence\n')
+                    self.assertEqual(connection.request.call_count, 1)
+                    self.assertNotIn('Authorization', connection.request.call_args.kwargs['headers'])
+                    connection.close.assert_called_once_with()
+                    if status != 200 or headers:
+                        reply.read.assert_not_called()

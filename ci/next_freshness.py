@@ -15,6 +15,7 @@ from ci.next_status import (ACTIONS_BOT, CANDIDATE, CANDIDATE_ID, CONTEXT, LIVE,
                             number, recipe, repository, require, run_identity, sha,
                             timestamp, workflow)
 
+COORDINATOR = (8023624, 'rjcloudsigma', 'User')
 LIVE_ID = 467033231
 CONTRACT = 'NEXT candidate contract'
 SKEW = timedelta(seconds=30)
@@ -35,11 +36,18 @@ def get(path):
     # No generic request method, payload, redirect, user-selected host or PR files.
     conn = http.client.HTTPSConnection('api.github.com', timeout=15)
     try:
-        conn.request('GET', '/repos/' + REPO + path, headers={
-            'Authorization': 'Bearer ' + os.environ['GH_TOKEN'], 'Cache-Control': 'no-cache',
-            'User-Agent': 'next-freshness', 'Accept': 'application/vnd.github+json'})
+        headers = {'Cache-Control': 'no-cache', 'User-Agent': 'next-freshness',
+                   'Accept': 'application/vnd.github+json'}
+        # Absence selects anonymous public reads; never retry failed authentication.
+        if 'GH_TOKEN' in os.environ:
+            token = os.environ['GH_TOKEN']
+            require(re.fullmatch('[A-Za-z0-9_.-]+', token))
+            headers['Authorization'] = 'Bearer ' + token
+        conn.request('GET', '/repos/' + REPO + path, headers=headers)
         response = conn.getresponse()
-        require(response.status == 200)
+        require(response.status == 200 and response.getheader('Retry-After') is None)
+        remaining = response.getheader('X-RateLimit-Remaining')
+        require(remaining is None or re.fullmatch('[1-9][0-9]*', remaining))
         server = parsedate_to_datetime(response.getheader('Date'))
         require(abs(now() - server) <= SKEW)
         raw = response.read(4_000_001)
@@ -151,7 +159,7 @@ def inspect(pr, head, base, login):
     repository(pull['base']['repo'])
     repository(pull['head']['repo'])
     actor = identity(pull['user'])
-    require(actor[1:] == (login, 'User') and pull['state'] == 'open' and pull['draft'] is False
+    require(actor == COORDINATOR and actor[1] == login and pull['state'] == 'open' and pull['draft'] is False
             and pull['mergeable'] is True and pull['mergeable_state'] == 'clean')
     branch = pull['head']['ref']
     require(branch and branch != 'master')
@@ -207,7 +215,7 @@ def main(args):
     try:
         raw, head, base, login = args
         require(re.fullmatch('[1-9][0-9]{0,9}', raw) and sha(head) != sha(base)
-                and re.fullmatch('[A-Za-z0-9-]{1,39}', login))
+                and login == COORDINATOR[1])
         first = inspect(int(raw), head, base, login)
         require(first == inspect(int(raw), head, base, login) and now() < first[-1] - SKEW)
         print('NEXT verified PR', raw, 'head', head, 'base', base, 'expires', first[-1].isoformat(),
