@@ -338,6 +338,7 @@ class GenericClient(object):
                     return response
                 raise requests.Timeout('GET retry time budget exhausted')
             time.sleep(wait)
+        raise requests.Timeout('GET retry attempts exhausted without response')
 
     def get(self, url, query_params=None, return_list=False, otp=None):
         kwargs = self._get_req_args(query_params=query_params, otp=otp)
