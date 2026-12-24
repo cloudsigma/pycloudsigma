@@ -26,7 +26,7 @@ class Wire:
 
 
 class BackupSchedulerTests(unittest.TestCase):
-    def test_explicit_bare_definition_helper(self):
+    def _assert_explicit_bare_definition_helper(self):
         wire = Wire([(201, {'objects': [{'uuid': 'scheduler-3'}]})])
         resource = BackupScheduler(
             api_endpoint='https://next.cloudsigma.com/api/2.0/',
@@ -41,6 +41,7 @@ class BackupSchedulerTests(unittest.TestCase):
         self.assertEqual(json.loads(kwargs['data']), definition)
 
     def test_documented_crud_routes_and_envelopes(self):
+        self._assert_explicit_bare_definition_helper()
         responses = [
             (200, {'objects': [{'uuid': 'scheduler-1', 'type': 'snapshot'}],
                    'meta': {'limit': 1, 'offset': 0, 'total_count': 1}}),
