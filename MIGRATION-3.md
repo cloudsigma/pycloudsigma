@@ -1,28 +1,103 @@
-# Native policy changes (SDK proposal, not API contract)
-GenericClient accepts timeout=15 (positive finite scalar orconnect/readtuple),trust_env=False,proxies=None,session=None. Explicitlogin_method wins;omittedNone inheritsconfig orbasic. Legacyconfigselection retainedwhenomitted. Existingcustomapi_endpoint remainsallowed;absolute cross-origin/userinfo request URLs refusedbeforeauth dispatch. Redirectfollow alwaysdisabled and3xxdecoder raisesApiClientError instead ofNone;noautomaticredirectoptin inthiscandidate. Usersmustexplicitlyconstructclientforneworigin. This changesdefaults intentionally inproposedmajor3.0.0rc1.
-Client-ownedrequestsSession noenvproxy/netrc bydefault;trust_env=True explicitcompatibilityoptin;explicitproxies dictpassedthrough. Borrowedsession trust_env is deliberatelyset (documentedmutation);sessionmusthonorrequests keywordsemantics,not arbitrarypluginsecurityboundary. Directprivate_session reassignment remainsinternal/trusted,notpolicyproof. Timeoutisrequestsconnect/readtimeout,NOTwholeoperationdeadline norretrybudget/bodycap. Existingtransportexceptions propagate;SDKdoesnotwraptheir potentiallysensitive messages. Applications shouldredacterrors asbefore.
-Built-in log hook emitsHTTPstatusONLY: noURL/path/query/headers/body/response content. Customresponse_hook remainscaller-controlled;no guaranteeagainstmaliciouscustomlogging. Explicitrequest_log_level=config selection remainsbutcannotenableoldrawbuiltinlogging. 403/4xx/5xx SDKexceptionmessages stillcontainservicebody bylegacycontract;notchanged/errorredactionbacklog. No wrapperNEXT/accountfence transferredtonativegenericclient.
+# Migrating from cloudsigma 2.x to v3
 
-## Runtime and qualification
-Proposal version3.0.0rc1 selects Python>=3.10,<3.13; removes Python2 and older3.x. No publication of this prerelease has occurred. Build backend is pinned setuptools.build_meta. Installed final artifacts were tested on3.10/3.11/3.12:19 native/representative SDK methods plus13 companion inventory methods per target. Not full SDK API or live acceptance coverage. Live provisioning acceptance tests are excluded from offline runs.
-Run portable SDK tests against an installed candidate wheel with `python -m unittest discover -s tests_offline -v`. No provider credentials required. Synthetic canaries only. Custom hooks/session.auth/cookies may still expose credentials; legacy error text includes service bodies. URL guard compares final resolved and Requests-normalized origin; custom endpoints allowed, ambiguous slash/backslash forms refused. No whole-operation deadline is implied by request timeout.
+This is an **unreleased SDK candidate**, not a new API version. Keep your
+location's `/api/2.0/` base URL. Test in a fresh [virtual environment](README.md#install)
+with CPython 3.10–3.12. Python 2 and earlier Python 3 versions are no longer
+supported; 3.13 and later are outside the [qualified range](docs/packaging.md).
+Keep your previous environment and dependency pins until you have verified
+reads and reconciled any in-flight operations. Rolling back the package does
+not undo provider changes.
 
-## HTTP 401 response details (additive)
+## Review these defaults first
 
-AuthError raised by the common HTTP response decoder now exposes
-`response_body` (the exact Requests `response.text`, without JSON parsing) and
-`response_request_id` (X-REQUEST-ID, or None when absent). Empty, malformed,
-plain-text and JSON bodies are preserved without interpretation. This is decoded
-text, not a promise of original wire-byte or encoding preservation. No other
-response headers or request/authentication data are attached.
+| If your 2.x application relied on… | Change to make |
+| --- | --- |
+| An unbounded HTTP wait | `GenericClient` now defaults to 15 seconds. Set a positive finite timeout or `(connect, read)` pair in seconds. Read timeout measures inactivity, not a wall-clock deadline or body limit. |
+| Environment proxies, CA settings or `.netrc` | Requests `trust_env` defaults to `False`. Prefer explicit `proxies`; opt into `trust_env=True` only in a trusted environment. A borrowed Session's `trust_env` is changed too. Review its auth, cookies, hooks and adapters. |
+| Redirects or arbitrary absolute URLs | Use the final trusted HTTPS endpoint. Redirects are not followed; 3xx raises `ApiClientError`. Cross-origin and userinfo URLs are refused. Construct a new client for another origin. |
+| Configuration overriding arguments | Explicit endpoint, credentials and login method take precedence. Omitted values use configuration; empty strings are not a fallback. Supply both username and password for Basic (default), Digest or session; `none` needs an endpoint but no credentials. |
+| Logging whole requests or parsing error text | Built-in HTTP logging reports status only. Redact service messages, raw responses, transport exceptions and custom hooks. Do not dump `client.resp`. |
 
-For compatibility, legacy `message`, `args`, `request_id`, class and status are
-unchanged: for 401, `message` still contains the response request ID (or None),
-`request_id` remains the empty string, and `args` remains `(message, 401, '')`.
-The old `json.loads(exc.message)` limitation is intentionally not fixed. Migrate
-401 body consumers to `exc.response_body` and ID consumers to
-`exc.response_request_id`; parse JSON only when appropriate for the response.
-These new attributes apply to decoder-produced 401 errors, not manually created
-AuthError instances or other status codes. Authentication, retries and exception
-formatting are unchanged. Raw error bodies may contain sensitive data: the SDK
-does not newly log them; callers should not log these fields indiscriminately.
+For decoder-produced 401 `AuthError`, use `response_body` (decoded text,
+not necessarily JSON) and `response_request_id` (`X-REQUEST-ID` or `None`).
+Legacy `message` still holds the ID, `request_id` is `''`, and `args` remains
+`(message, 401, '')`. Do not parse `message` as the error body.
+
+## Authentication and retries
+
+`login_method="digest"` negotiates a fresh Requests challenge per operation;
+it can resend the body once. Use TLS even with Digest. Explicit `otp=` is
+incompatible with Digest. Where accepted, supply a six-digit string for
+one request only. A configured Base32 `secret` can generate a session-login
+code, not an OTP for every operation. Never log either value. Do not replay
+a code or downgrade authentication after a challenge.
+
+With a configured account, opt in to [GET retries](docs/transport.md) like this:
+
+```python
+from cloudsigma.resource import Server
+
+servers = Server(timeout=(5, 15), retry_attempts=3, retry_time_budget=30)
+page = servers.list_raw(query_params={"limit": 10})
+```
+
+- Default: one attempt. The example allows **three total attempts per GET**,
+  including `get_raw`, for 429/502/503/504 or `ConnectTimeout`. No retry for
+  read timeouts, explicit OTPs, login, OPTIONS or writes.
+- Full jitter starts at 0–0.25 seconds and doubles to a 2-second cap.
+  `Retry-After` seconds or HTTP date replaces jitter; a wait above 10 seconds
+  or at least the remaining budget stops retrying rather than retrying early.
+- The default 30-second retry budget limits scheduling and individual socket
+  timeouts when enabled, not elapsed time across pages or an in-flight call.
+  Upload protocols have [separate recovery rules](docs/upload.md).
+
+## Update response handling before enabling writes
+
+1. **Collections:** `list()` and `list_detail()` keep object-list results.
+   `list_raw()` and `list_detail_raw()` preserve one decoded envelope including
+   `meta`, `objects` and unknown fields. Generic GET fractions normally become
+   floats, not original JSON text. Custom clients need `get_raw()`; it bypasses
+   `_process_response` overrides. Use [bounded iterators](docs/client.md) on
+   supported collections. Inheritance alone does not prove route support.
+2. **Discovery and service accounts:** `options()` reports advertised methods,
+   not authorization. `Accounts.check_login_with_return_uuid()` requires
+   service authentication; do not assume a UUID field or a new session.
+3. **Acknowledgments:** ordinary empty 202/204 responses return `None`; check
+   `resource.c.resp.status_code` before another call. Handle malformed JSON
+   and ordinary empty 200/201 as decode errors. A 202 is not completion.
+   Retain IDs, check state with bounded reads and investigate uncertain writes
+   before any resubmission. Disable application-level blind write retries.
+4. **Creates and pricing:** existing `create()` wrapping and `get_price()`
+   are not replaced. Opt into [bare definitions](docs/resource-contracts.md)
+   or [price envelopes](docs/price-envelopes.md) explicitly. `post_raw()`
+   preserves fractional numbers as `Decimal`. A calculator quote is not a
+   purchase; never use `Subscriptions.create_raw()` to test a price.
+5. **Routers:** migrate legacy `/virtualrouters/` integrations deliberately,
+   not by renaming the class or replacing a URL. Use the [modern guides](README.md#virtual-routers).
+   For full PUT, call `prepare_update()` on a fresh complete GET, preserve
+   `desired_configuration_version` and review the body. `update()` does not
+   add a guard. On conflict re-read and reapply intent, not just the version.
+6. **Transfers:** choose [direct, resumable or legacy CLI](README.md#transfer-drive-images)
+   explicitly. Verify the target before resuming. Check for partial local
+   output and billable drives even when the command failed.
+
+Run the [installed-wheel tests](docs/packaging.md) first. For any authorized
+provider validation use a separate test account, inventory resources before
+and after, and [clean up by verified ID](README.md#before-making-changes).
+
+## Finding specialized readers
+
+The [method index](api_contract/operations.csv) uses paths relative to
+`cloudsigma`. For example, `resource.Server` means `from cloudsigma.resource
+import Server`. Check the route and filters there before replacing older calls.
+
+- [Pricing and ledger](src/cloudsigma/account_reads.py), [snapshot](src/cloudsigma/snapshot_reads.py),
+  [backup scheduler](src/cloudsigma/scheduler_reads.py), [VMware](src/cloudsigma/vmware_read.py)
+  and [legacy router and firewall policy](src/cloudsigma/router_reads.py)
+  readers preserve complete HTTP 200 mappings and use `Decimal` for fractions.
+  They are not drop-in aliases for the generic object-list methods.
+- The [SSH public key reader](src/cloudsigma/public_key_read.py) uses the
+  generic decoder. Verify returned key material before trusting it.
+- A reader name does not restrict the underlying client's permissions.
+  Some classes inherit mutations or expose bulk deletion. Use least-privilege
+  credentials and never log unfiltered envelopes.
