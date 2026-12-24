@@ -37,7 +37,14 @@ python -m pip --isolated install --no-index --no-deps sdk-dist/*.whl
 python -m pip --isolated check
 CLOUDSIGMA_CONFIG=/dev/null python -I -B ci/test_package.py
 python -I -B ci/run_offline.py
+python -I -B ci/run_extended.py
+python -I -B examples/readiness_offline.py
 ```
+
+Every SDK matrix target runs the original 507 tests and then the separate
+[extended suite](field-contracts.md#run-and-extend) against the installed SDK.
+Both deny Python socket operations; review the exact extended test IDs before
+changing the roster. The typed offline example above is a manual smoke check.
 
 The second build makes an sdist, then builds its wheel from that archive.
 Tests compare every wheel member (not ZIP timestamps), check the source and
@@ -53,7 +60,7 @@ wheel and tag still require `>=3.10,<3.13`; do not override that restriction
 or publish qualification builds. These results are for the source candidate,
 not a new release or a hosted CI result.
 
-On Linux x86-64, standard GIL builds of CPython 3.12.3 (regression),
+Before the extended suite was integrated, on Linux x86-64 standard GIL builds of CPython 3.12.3 (regression),
 3.13.18 and 3.14.11 passed
 both build paths, all three package checks, all 507 guarded installed-wheel
 tests and the separate [development checks](../ci/README.md). Each used a

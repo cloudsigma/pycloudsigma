@@ -3,13 +3,24 @@
 **3.0.0** changes the SDK, not the API version. Keep your
 location's `/api/2.0/` base URL. Test in a fresh [virtual environment](README.md#install)
 with CPython 3.10–3.12. Python 2 and earlier Python 3 versions are no longer
-supported; 3.13 and later are outside the [qualified range](docs/packaging.md).
+supported; 3.13 and later are outside the **v3.0.0** artifact range.
 Keep the 2.x application, virtual environment, configuration and dependency
 pins intact. Compare bounded reads first. Before switching writers, stop the
 old workers and reconcile in-flight operations by ID. If you need to roll
 back, stop the new workers, check outstanding operations again and restore
 the previous application and environment together. A package downgrade does
 not undo provider changes or restore retired services.
+
+### Evaluating the development checkout (unreleased)
+
+For CPython 3.13 or 3.14, test a separate source build using the
+[development qualification steps](docs/packaging.md); do not override the
+released wheel’s Python restriction. The [readiness helper](docs/readiness.md)
+is also development-only. To replace an unbounded status loop, supply a GET
+and an explicit desired-state predicate. Set request timeouts independently
+and reconcile ambiguous writes instead of repeating them. Review the
+[synthetic field examples](docs/field-contracts.md) against your own response
+shapes and permissions; they are not a live compatibility guarantee.
 
 ## Review these defaults first
 

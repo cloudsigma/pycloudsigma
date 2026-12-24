@@ -64,6 +64,7 @@ after the locked install and wheel build in [packaging](packaging.md):
 ```sh
 CLOUDSIGMA_CONFIG=/dev/null python -I -B ci/next_candidate.py next-read-v1
 python -I -B ci/run_offline.py
+python -I -B ci/run_extended.py
 ```
 
 ## Evidence and failure handling

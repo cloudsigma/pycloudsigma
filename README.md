@@ -8,6 +8,18 @@ Use `cloudsigma` to manage servers, drives, networks and subscriptions through
 [Moving from 2.x](https://github.com/cloudsigma/pycloudsigma/blob/master/MIGRATION-3.md) ·
 [Operation and method index](https://github.com/cloudsigma/pycloudsigma/blob/master/api_contract/operations.csv)
 
+## Development checkout (unreleased)
+
+The development tree targets **CPython 3.10–3.14**. See the
+[qualification steps](https://github.com/cloudsigma/pycloudsigma/blob/master/docs/packaging.md)
+and [synthetic field checks](https://github.com/cloudsigma/pycloudsigma/blob/master/docs/field-contracts.md).
+For state changes, issue the write once and use the new
+[readiness helper](https://github.com/cloudsigma/pycloudsigma/blob/master/docs/readiness.md)
+with explicit GET predicates. Try the
+[typed offline examples](https://github.com/cloudsigma/pycloudsigma/blob/master/examples/readiness_offline.py)
+with a locally built development wheel. These changes are **not** in the
+v3.0.0 artifacts. The install instructions below are for that release only.
+
 ## Install
 
 Use a fresh virtual environment with CPython **3.10, 3.11 or 3.12**. If
