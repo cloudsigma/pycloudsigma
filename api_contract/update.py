@@ -447,9 +447,8 @@ def rebuild(root):
     return build_contract(load_documents(root), json.loads((root / "bindings.json").read_text(encoding="utf-8")))
 
 
-def refresh(output):
-    if output.exists():
-        raise ValueError("refresh output must be a new directory; review its diff before replacing tracked evidence")
+def discover():
+    """Read the bounded official corpus without writing any snapshots."""
     queue, documents, excluded, total_bytes = [INDEX], {}, set(), 0
     while queue:
         url = queue.pop(0)
@@ -467,6 +466,13 @@ def refresh(output):
             raise ValueError("documentation corpus exceeds 30 MiB bound")
         documents[url] = normalize_document(url, html)
         queue += sorted(set(documents[url]["links"]) - set(documents) - set(queue))
+    return documents, excluded
+
+
+def refresh(output):
+    if output.exists():
+        raise ValueError("refresh output must be a new directory; review its diff before replacing tracked evidence")
+    documents, excluded = discover()
     output.mkdir(parents=True)
     (output / "sources").mkdir()
     sources = []

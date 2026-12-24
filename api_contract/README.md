@@ -1,18 +1,91 @@
-# Maintained API response-field inventory
+# API operations, SDK bindings and response fields
+
+## Reviewed operations — 2026-12-24
+
+[operations.csv](operations.csv) is the reviewed operation map for the
+[public reference](https://docs.cloudsigma.com/en/latest/), checked against
+SDK revision `70c207c` and replayed against the installed wheel in offline CI.
+[documentation.json](documentation.json) pins the HTML hashes of the 79 linked
+pages, the reviewed CSV and the ordered IDs in the older field extraction below.
+No page contents, credentials or example responses are added to this snapshot.
+
+| HTTP rows | Direct | Inherited | Total |
+| --- | ---: | ---: | ---: |
+| Modern `/virtual_routers/` | 34 | 6 | 40 |
+| Other current HTTP | 47 | 88 | 135 |
+| Current HTTP total | 81 | 94 | 175 |
+
+- `operation` is relative to `/api/2.0/`. Each `do` is distinct. The HA POST
+  requires `action=reconcile`; the six `edit_policy_objects` body operations
+  share one action. There are 173 verb/path/action combinations. CSV and NDJSON
+  event exports add two rows to the JSON route because their decoders differ.
+  IDs and example filters collapse; `variants` is illustrative, not a schema.
+  Nested router features edited by full PUT are not separate CRUD families.
+- `binding` is relative to `cloudsigma`. `binding_kind` compares the concrete
+  class with the defining `owner`. Session login is a constructor flow; direct
+  image transfers use a separate host. `audit_status` is **historical**, from
+  `e53303f`: 45 direct, 93 inherited, 6 partial, 26 raw-only and 5 absent.
+  All 37 former gaps now have named routes (29 modern router, three other bare
+  creates, two price envelopes, service UUID check, direct
+  upload and OPTIONS). This does not prove every parameter or live behavior.
+- `basis` records declarations, examples, raw request lines, curl, tables/actions,
+  prose, aggregate definitions and representation evidence. `references` are
+  relative to the public reference above, except for 44 **historical** routes
+  relative to `sources/`. A missing guide is not a retirement notice. The legacy
+  `/virtualrouters/` is not `/virtual_routers/`; `/tunnels/` collection support
+  remains uncertain. Four **adjacent** protocol/format rows are excluded;
+  selected serial paths and XML codecs are not supported. See `notes` for
+  singular/plural upload and tag conflicts, remote examples showing local paths,
+  response-shape uncertainty and other limits.
+- `contract_indexes` are zero-based, ` | `-separated joins into the pinned
+  `contract.json` operations. All 182 join once: 138 to 128 current rows and
+  44 to historical rows. The other 47 current rows include the modern router
+  family and example- or prose-only operations. Missing field evidence is not
+  missing SDK support.
+
+### Verification and maintenance
+
+Run `python -I -B ci/run_offline.py` with the wheel installed as in
+[offline CI](../.github/workflows/offline.yml). The network-denied
+[operation tests](../tests_offline/test_operation_inventory.py) resolve every
+current and historical method owner, check unique identities and complete
+contract joins, and compare every current prepared request's verb, origin,
+path, action and export format using synthetic responses. Dedicated tests
+cover [policy operations](../tests_offline/test_router_scoped.py),
+[export codecs](../tests_offline/test_router_exports.py), bare definitions,
+aggregate pricing and direct transfers. These are routing and selected
+semantics checks, not field-level or provider certification.
+
+The [weekly/manual comparison](../.github/workflows/api-docs.yml) runs
+`python3 -I -B ci/check_api_docs.py` with no SDK, account or write permission.
+It uses the same public crawl limits described below. Exit 1 reports added,
+removed or changed pages, including markup-only changes; exit 2 indicates an
+incomplete crawl. Whole-page hashing also catches edits in tables, curl and
+prose that the older declaration extractor cannot classify. It does **not**
+automatically interpret such edits as new methods.
+
+Review changed guides, anchors, action/body variants, codecs and historical
+transitions against SDK methods and tests. Update the CSV, tests and counts
+as needed. Generate a candidate with `python3 -I -B ci/check_api_docs.py
+--candidate > /tmp/api-docs-candidate.json`, diff it against `documentation.json`
+and replace only after review. If refreshing the field corpus, remap the
+contract indexes before accepting a new ordered-ID digest. Never regenerate
+hashes just to clear a failure.
+
+## Pinned response-field extraction
 
 This directory contains a reproducible inventory of the public CloudSigma API
 reference. It records API operation declarations, response field observations,
 and public resource schema definitions in versioned JSON. It provides a source
 of reviewable changes when the API documentation changes.
 
-The current snapshot contains 62 public documentation pages, 181 explicit
+The older field snapshot contains 62 public documentation pages, 181 explicit
 method/path declarations plus one explicitly classified provider-unavailable
 route (182 operation rows total), 2,587 response field observations, and 430
 schema field definitions across 31 schema blocks. There are 131 explicit
 extraction or contract gaps. These are discovery counts, not percentages of API
 coverage.
-No field-level SDK assertion is claimed by this inventory. The installed
-artifact offline guard currently runs 333 tests.
+No field-level SDK assertion is claimed by this inventory.
 
 ## Files and authority
 
