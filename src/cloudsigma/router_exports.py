@@ -139,7 +139,7 @@ def download(client, path, format, max_bytes, otp, params=None):
             headers = response.headers
             cursor = _number(headers.get('X-Next-Cursor', ''))
             more = _flag(headers.get('X-Has-More', ''))
-            if more and (cursor <= params['after'] or not data):
+            if cursor < params['after'] or (more and (cursor == params['after'] or not data)):
                 raise ApiClientError('traffic export cursor did not advance')
             return TrafficExport(data, cursor, more, _flag(headers.get('X-Cursor-Gap', '')),
                                  _number(headers.get('X-Source-Gaps', '')))

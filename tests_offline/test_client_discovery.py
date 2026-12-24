@@ -88,6 +88,19 @@ class ClientTests(unittest.TestCase):
             with self.assertRaises(errors.ApiClientError):
                 next(self.server.iter_pages(limit=1))
 
+    def test_overfull_page_rejected_before_first_item(self):
+        for offset, items, total in [(0, [1], 0), (3, [1, 2], 4), (5, [1], 4)]:
+            with self.subTest(offset=offset):
+                self.reply(page(offset, items, total))
+                with self.assertRaisesRegex(errors.ApiClientError, 'total_count'):
+                    next(self.server.iter_items(offset=offset))
+
+    def test_empty_page_past_end_is_valid(self):
+        end = page(5, [], 3)
+        self.reply(end)
+        self.assertEqual(list(self.server.iter_pages(offset=5)), [end])
+        self.assertEqual(len(self.wire.calls), 1)
+
     def test_cycle_is_not_yielded(self):
         for i, value in enumerate(('a', 'b', 'a')):
             self.reply(page(i, [value]))
@@ -122,6 +135,21 @@ class ClientTests(unittest.TestCase):
         self.assertNotIn('private-value', str(caught.exception))
         self.assertEqual(caught.exception.request_id, 'synthetic')
         self.assertEqual(len(self.wire.calls), 1)
+
+    def test_service_401_keeps_only_safe_diagnostics(self):
+        for header, expected in [('service-401', 'service-401'), ('echo-private-value', None),
+                                 ('unsafe\nheader', None)]:
+            with self.subTest(header=header):
+                self.reply(b'echo private-value', 401, **{'X-Request-ID': header})
+                with self.assertRaises(errors.AuthError) as caught:
+                    self.accounts.check_login_with_return_uuid('sample', 'private-value')
+                error = caught.exception
+                self.assertEqual(error.args, ('service login check failed', 401, ''))
+                self.assertEqual(error.response_request_id, expected)
+                self.assertFalse(hasattr(error, 'response_body'))
+                self.assertIsNone(error.__context__)
+                self.assertNotIn('private-value', repr(vars(error)))
+        self.assertEqual(len(self.wire.calls), 3)
 
     def test_authenticated_options_header_and_body(self):
         self.reply(b'GET,PUT,DELETE,POST\n')
