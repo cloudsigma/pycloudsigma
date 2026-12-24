@@ -22,17 +22,10 @@ redirect between local and remote snapshot routes. The methods are explicit
 compatibility alternatives; they do not make a speculative change to legacy
 `create()`.
 
-## Subscription wire limitation
+## Subscription prices
 
-`Subscriptions.create` and `SubscriptionCalculator.get_price(amount, period,
-resource_type)` retain their legacy behavior. Generic response decoding
-unwraps an `objects` member from calculator responses, which can discard a
-separate top-level aggregate `price`. A correct aggregate-preserving API needs
-an explicit envelope-preserving POST in the generic client; this phase does
-not alter `generic.py`. Therefore no multi-item aggregate helper is claimed
-here. Do not infer the aggregate total from item prices. The create-body
-question for subscriptions also remains unchanged because the parity evidence
-identifies envelope loss, not a documented incompatible subscription body.
+Legacy `create()` and `get_price()` still unwrap responses. Use the explicit
+[price envelope methods](price-envelopes.md) to keep the aggregate and items.
 
 ## Offline evidence
 

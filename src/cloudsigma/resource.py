@@ -576,12 +576,18 @@ class FirewallPolicy(ResourceBase):
 class Subscriptions(ResourceBase):
     resource_name = 'subscriptions'
 
+    def create_raw(self, data, query_params=None, *, otp=None):
+        """Submit a purchase and preserve both aggregate and item prices."""
+        return self.c.post_raw(self._get_url(), self._pepare_data(data),
+                               query_params=query_params, otp=otp)
+
     def extend(self, uuid, data=None):
         return self._action(uuid, 'extend', data or {})
 
     def auto_renew(self, uuid, data=None):
         """Enable automatic renewal for a documented subscription."""
         return self._action(uuid, 'auto_renew', data or {})
+
 
 class GroupedSubscriptions(ResourceBase):
     """Read grouped subscriptions with list() or list_raw().
@@ -596,6 +602,10 @@ class GroupedSubscriptions(ResourceBase):
 
 class SubscriptionCalculator(Subscriptions):
     resource_name = 'subscriptioncalculator'
+
+    def calculate_raw(self, data, query_params=None, *, otp=None):
+        """Quote one or more definitions without purchasing subscriptions."""
+        return self.create_raw(data, query_params=query_params, otp=otp)
 
     def get_price(self, amount, period, resource_type):
         data = dict(
