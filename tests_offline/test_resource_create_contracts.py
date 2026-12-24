@@ -40,9 +40,13 @@ class ResourceCreateContractTests(unittest.TestCase):
         self.assertEqual(url, 'https://fixture.invalid/api/2.0/' + route + '/')
         self.assertEqual(json.loads(kwargs['data']), definition)
 
-    def assert_documented_bare_create_bodies_and_routes(self):
+    def test_snapshot_uses_documented_bare_body_and_path(self):
         self.check_bare_create(Snapshot, 'snapshots')
+
+    def test_remote_snapshot_keeps_declared_route_and_bare_body(self):
         self.check_bare_create(RemoteSnapshot, 'remotesnapshots')
+
+    def test_modern_router_uses_documented_bare_body_and_path(self):
         self.check_bare_create(VirtualRouter, 'virtual_routers')
 
 
