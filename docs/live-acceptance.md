@@ -37,9 +37,10 @@ Confirm each deletion with HTTP 404 from both the SDK and a direct GET by UUID.
 
 ## Configuration
 
-Use the existing GitHub Actions secrets `CLOUDSIGMA_QA_USERNAME` and
-`CLOUDSIGMA_QA_PASSWORD`. Inject them only into the acceptance step after building
-and installing the exact commit's wheel. Required variables:
+The runner reads `CLOUDSIGMA_QA_USERNAME` and `CLOUDSIGMA_QA_PASSWORD` from
+its process environment. These are input names, not a requirement to use
+repository-scoped secrets. Inject credentials only into the acceptance step
+after building and installing the exact commit's wheel. Required variables:
 
 ```text
 CLOUDSIGMA_QA_ENDPOINT=https://next.cloudsigma.com/api/2.0/
@@ -61,11 +62,20 @@ repository's existing hash locks.
 
 ## Ownership and cleanup
 
-Every invocation assigns a new random `pycloudsigma-qa-<uuid>` name. An object
-becomes eligible for cleanup only after the create acknowledgement contains a
-canonical UUID and that exact name. Every update and delete is preceded by a
-read that verifies identity and an expected invocation name. Tags must have no
-associated resources; drives must have an explicitly empty `mounted_on` list.
+Each scenario assigns a random `pycloudsigma-qa-<32 lowercase hex digits>` name.
+A canonical UUID and that exact name in the create acknowledgement give a
+private recovery reference, not permission to mutate. Before SDK unwrapping,
+the CLI checks bounded responses (at most 1 MiB, identity encoding), strict
+UTF-8 JSON for records and a single unambiguous result. It expects 201 for
+create and 200 for detail and update. Each update and delete requires a fresh
+read of the same UUID and an expected invocation name. Tags must have empty
+`resources`; drives must be unmounted 1 GiB disks with empty `mounted_on`.
+Supplied owner and resource links must match the expected API paths. Owner
+presence and identity must stay consistent for that object; all supplied
+owners must agree across scenarios. Consistently omitted owners are allowed,
+so this is **not** proof of the intended account. Independently confirm the
+exclusive QA account before starting.
+
 Drive edits send the documented mutable definition (`name`, `media`, and
 `size`) together. The next provider rejects a name-only drive PUT with HTTP
 400 even though the prose describes name as independently editable.
@@ -73,22 +83,19 @@ There is no list-and-adopt or account-wide cleanup path.
 
 POST, PUT and DELETE are issued at most once per scenario. Only GET is polled,
 with at most eight attempts per phase and two seconds between attempts. Requests
-use explicit connect/read timeouts. A successful delete is not acceptance until
-a subsequent singleton read returns HTTP 404. Cleanup runs in `finally` after
-an acknowledged creation even when a later assertion or request fails, and a
-termination signal requests cleanup. Forced process termination or runner loss
-can still prevent cleanup.
+use explicit connect/read timeouts, not a total wall-clock deadline. Acceptance
+requires an empty HTTP 204 for DELETE followed by a singleton GET returning
+an unambiguous 404. After acknowledgement, `finally` attempts cleanup even on
+ordinary failures, but contradictory ownership, isolation or wire evidence
+blocks further mutation. A termination signal requests cleanup; runner loss,
+forced termination and uncertain write outcomes can still leave resources.
 
-The runner emits JSON containing scenario/check names, its own resource UUID and
-run name, safe error type/status, and cleanup outcome. It does not emit API
-responses or exception messages. Before POST it flushes a receipt with the run
-name; immediately after a valid acknowledgement it flushes the assigned UUID.
-These breadcrumbs survive a later process loss in the CI log. If create has an
-ambiguous outcome, it does not
-retry or guess which object to delete; it reports `manual_review_required` and
-the unique run name. If an owned object's cleanup fails, its acknowledged UUID
-is also reported. Inspect that specific QA resource and the run evidence before
-manual removal. Retain these JSON lines as CI evidence, especially on failure.
+The CLI flushes its generated run name before POST. After acknowledgement and
+on completion it emits **a SHA-256 fingerprint, not the resource UUID**. A 404
+before DELETE is reported as `absent` and fails acceptance; it is not proof of
+a deletion. Ambiguous creates and cleanup errors require manual review. Do not
+retry a write or adopt by name. Preserve receipts on failure and reconcile
+privately using the [artifact checks and recovery procedure](qa-receipts.md).
 
 The old `src/testing/acceptance` discovery is not used: its tag fixture deletes
 all account tags, and other historical fixtures create unrelated resources.

@@ -10,7 +10,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 REQUIREMENTS = 'ci/dev-requirements.lock'
 MANIFEST = 'ci/dev-closure.json'
-PYTHON = '>=3.10,<3.13'
+PYTHON = '>=3.10,<3.15'
 # The development job installs the union on every supported CPython, not a
 # projection onto whichever interpreter happens to run this script.
 PACKAGE_MARKERS = {

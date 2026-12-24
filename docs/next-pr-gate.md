@@ -64,6 +64,7 @@ after the locked install and wheel build in [packaging](packaging.md):
 ```sh
 CLOUDSIGMA_CONFIG=/dev/null python -I -B ci/next_candidate.py next-read-v1
 python -I -B ci/run_offline.py
+python -I -B ci/run_extended.py
 ```
 
 ## Evidence and failure handling
@@ -134,8 +135,71 @@ and compare the receipt ID with the latest row if available. Check freshness
 job and status), including on reopens, same-SHA edits and reruns. Block on
 conflicts, cancellation, missing approval, missing trigger, stale or ambiguous
 results. Never substitute a label, manual green or privileged PR dispatch.
-Read-only commands (`PR` is the reviewed number; inspect returned attempt jobs
-for both run IDs using `RUN` and `ATTEMPT`):
+
+### Mandatory read-only integration preflight
+
+Use an independently reviewed **trusted** copy of `ci/next_freshness.py`,
+`ci/next_status.py` and `ci/next_contract.py` together at one immutable
+revision (normally protected `master`). Bootstrap the first integration
+from a separately reviewed, pinned operator checkout, **never** the PR tree,
+its environment, artifacts or build host. Use a clean host, synchronized UTC,
+system Python 3.10+ and no QA credentials. Public metadata needs no PAT:
+the command below clears the environment, so there is **no Authorization
+header**. Budget both sweeps against the shared anonymous API quota. HTTP
+errors, rate limits, stale server time and unreadable evidence block; never
+shorten the history or skip a pass. If blocked, wait for quota and obtain
+fresh evidence, or use the trusted manual job below once it is available.
+Never give a PAT or other credentials to candidate code. Set
+`TRUSTED` to that checkout's absolute path and `PR`, `HEAD_SHA`, `BASE_SHA`
+to the independently reviewed PR number and full lowercase revisions, not
+values obtained from candidate code. For the coordinator's own integration:
+
+```sh
+cd / && env -i PATH=/usr/bin:/bin timeout 180 /usr/bin/python3 -I -S -B "$TRUSTED/ci/next_freshness.py" \
+  "$PR" "$HEAD_SHA" "$BASE_SHA" rjcloudsigma
+```
+
+**Nonzero or timeout means stop.** Do not substitute a human green or an
+old receipt. This is deliberately narrower than the publishing workflow:
+only a clean, non-draft, same-repository PR with one expected operator as
+PR author, head author/committer, original actor and triggering actor on
+both latest attempts.
+The operator must match both the reviewed login `rjcloudsigma` and the
+independently pinned numeric GitHub account ID `8023624`, not just consistent
+values from the API. Forks, bots, different rerunners,
+changed runner step names or missing evidence require separate trusted
+review, not weaker checks. No PR checkout or code fetch, log download,
+GraphQL, POST, status write, dispatch or merge. The CLI uses only fixed-host
+REST GETs and returns a static failure message rather than API content.
+
+Two passes must agree on the selected evidence. Each checks the exact open
+PR, unique association, master ref, synthetic merge parents and tree equality,
+active pinned workflows, recipe blobs and both histories (including detail
+checks for **all** matching runs). A completed earlier cancellation is only
+historical if strictly before the newest attempt. Partial retries cannot
+borrow jobs or receipts from earlier attempts. Require exactly the observed
+candidate and begin → probe → finish job/step sequences, including setup and
+post steps, all successful with ordered timestamps inside the run windows.
+The latest matching success and preceding pending must bind the same PR and
+attempts, bot and URL, inside the respective reporter steps; confirm the
+combined status and exact candidate job/check ID, URL and Actions App.
+Conflicting contexts, non-successful latest head checks, test-merge contexts,
+incomplete listings or ≥100 status rows/checks block. GitHub HTTP Date must
+be within 30 seconds of local UTC. Future completions fail. The CLI prints
+expiry (candidate attempt start + 30 minutes) and a **stop-before** deadline
+30 seconds earlier for clock uncertainty; time spent reading counts.
+
+Run immediately before a separately authorized head-SHA-guarded merge and
+finish before **stop-before**. Recheck on any delay, edit, status change or
+retry. Independently verify review/approvals, expected full check roster,
+branch policy and merge box, operator and commit provenance, probe labels and
+cleanup as applicable. This preflight adds an operator control, **not** a
+new required GitHub context. Plain GitHub merges can bypass the time policy;
+no atomic read-and-merge or protection against hidden/deleted history, stale
+API caches, malicious writers or last-second changes is claimed.
+
+Supplemental read-only commands (`PR` is the reviewed number; inspect returned
+attempt jobs for both run IDs using `RUN` and `ATTEMPT`):
 
 ```sh
 R=cloudsigma/pycloudsigma
@@ -178,15 +242,69 @@ Fork and Dependabot behavior is unproven. Do not assume approval grants
 secret access or write permissions. Never copy QA secrets to bots or run PR
 code in a privileged job. Do not enable a merge queue without `merge_group`.
 
-**Protect credentials before trusting same-repo writers.** A modified
-same-repo workflow can reference repository-wide secrets regardless of
-step scoping. Limit write access and review every workflow, CI helper and
-build change. With administrator approval create a protected environment
-limited to the *branch* `master` (no tags, PR refs or wildcards), verify
-the actual default ref, stage the same secret names there, bind **only**
-`probe` and the two post-merge QA jobs in a reviewed change, verify access
-and deny PR refs, then remove repository copies and rotate. Prefer a
-dedicated least-privilege read account when available. No bot secret copies.
+### Manual master admission and optional verification
+
+After trusted landing, dispatch [Manual NEXT preflight](../.github/workflows/next-preflight.yml)
+only on protected `master`. Leave all three fields blank for admission alone.
+Confirm the exact master revision and that **admission actually ran** in
+`next-qa` and succeeded; a skipped job is not proof. It only prints a fixed
+message, requests no token permissions, checks out nothing and uses no secrets.
+This tests admission, not the provider, denial policy, or credential validity.
+
+For a separately reviewed open PR, give all three inputs: number, full head
+SHA and full current master SHA. Any input requests a second job; partial or
+invalid inputs cannot pass verification. Require **verify** to run and pass.
+It runs outside the environment with only five read permissions
+(Actions, checks, contents, pull requests and statuses), using `GITHUB_TOKEN`
+as `GH_TOKEN`. Only the fixed helper files at the dispatch's immutable master
+SHA are checked out, never a revision selected by inputs. The job passes
+inputs as quoted data, not shell syntax. It runs the same preflight, not a
+status publisher, merge action or substitute for reviewing the protected PR.
+No automated dispatch, provider access or credential provisioning is added.
+
+### Staged credential cutover (administrator and operator runbook)
+
+A same-repo writer can reference repository secrets regardless of existing
+step scoping. Restrict writers and review all workflow, CI and build changes.
+Environment branch policy is **not** a workflow allowlist: any trusted master
+workflow could request that environment. This plan does not assert deployment.
+
+1. With administrator approval, create an **empty** `next-qa` environment.
+   Verify the actual default branch and read back custom deployment policy:
+   exact branch `master` only, no tags, PR refs, wildcard or bypass. Verify
+   any controls unavailable via API in the admin UI; unresolved means hold.
+   Prove non-master denial with a no-secret, non-PR disposable branch check,
+   and prove trusted master admission with a separately reviewed no-secret
+   canary. Never add a failing denial job to a real PR, use the required
+   check names for a canary, or expose QA credentials to prove denial.
+2. Verify **no** repository or inherited organization secrets use the new
+   names. Stage only environment `NEXT_QA_USERNAME` and `NEXT_QA_PASSWORD`
+   from the approved source, preserving exact values. No readback, echo,
+   hash, alias, fallback or credential-bearing canary. Keep the old
+   repository copies unchanged during validation; they are still a risk.
+3. Land the environment-only binding change separately after the above.
+   It maps those two distinct names to the existing `CLOUDSIGMA_QA_*`
+   process keys only at the probe and authenticated post-merge smoke/route
+   and owned CRUD steps. Neither reporter nor candidate receives access.
+   The binding PR's live check runs from **old master**, not its proposed
+   workflow. Do not mistake that green for proof. Drain prior runs first;
+   avoid simultaneous integration PRs, duplicate contexts and stale bases.
+4. On the new master verify environment admission, authenticated smoke,
+   route results, owned lifecycle receipts and confirmed absence after
+   cleanup. Then qualify a separately reviewed ordinary PR on that base:
+   verify environment admission for `probe`, five successful read labels,
+   correct reporters and fresh status using the preflight. Verify denial
+   remains effective. Keep the QA queue serialized throughout; never cancel
+   active cleanup. A blocked probe blocks merges; do not bypass the rule.
+5. On error freeze admission, reconcile any live resources, repair the
+   environment through its administrator and requalify in full. If necessary
+   and separately approved while old copies remain, revert only the binding
+   commit through a protected PR after restoring a working trusted gate.
+   This temporarily restores repository scope; never add automatic fallback.
+   After successful proofs and inventory of all consumers, obtain **explicit
+   human approval** for destructive retirement of old repository copies and
+   any rotation. Verify removal and repeat positive checks. Prefer separate
+   least-privilege read credentials when available; no bot copies.
 
 Actions identity alone cannot prevent a malicious writer from imitating a
 check or skipping work. For adversarial writers, use an independently managed

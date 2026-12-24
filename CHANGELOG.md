@@ -1,5 +1,18 @@
 # Release notes
 
+## Unreleased — development checkout only
+
+- Add [bounded readiness polling](docs/readiness.md) and typed offline examples.
+  Caller-supplied reads and predicates do not replay a state-changing request.
+- Extend the source package's Python range and both offline CI matrices through
+  CPython 3.14. See [qualification scope](docs/packaging.md); this does not
+  widen the released 3.0.0 wheel's compatibility.
+- Run a separate, roster-checked offline suite after the original 507 tests,
+  including [synthetic field and pagination checks](docs/field-contracts.md).
+  No live API coverage is inferred from these tests.
+- Add a [read-only NEXT preflight and manual admission check](docs/next-pr-gate.md).
+  Neither changes required statuses, provisions credentials nor merges a PR.
+
 ## 3.0.0 — 2026-12-24
 
 CloudSigma SDK 3.0.0 supports CPython 3.10–3.12 and CloudSigma API 2.0.

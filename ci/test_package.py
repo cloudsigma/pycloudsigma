@@ -36,7 +36,7 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(metadata['License'], POETRY['license'])
         self.assertEqual(metadata['Project-URL'], 'Documentation, ' + POETRY['documentation'])
         self.assertCountEqual(metadata.get_all('Classifier'), POETRY['classifiers'])
-        supported = SpecifierSet('>=3.10,<3.13')
+        supported = SpecifierSet('>=3.10,<3.15')
         self.assertEqual(SpecifierSet(POETRY['dependencies']['python']), supported)
         self.assertEqual(SpecifierSet(metadata['Requires-Python']), supported)
         expected = (ROOT / 'requirements.txt').read_text(encoding='utf-8').splitlines()

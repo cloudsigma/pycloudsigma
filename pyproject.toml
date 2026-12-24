@@ -10,6 +10,8 @@ classifiers = [
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "License :: OSI Approved :: BSD License",
     "Intended Audience :: System Administrators",
     "Intended Audience :: Developers"
@@ -20,7 +22,7 @@ homepage = "https://github.com/cloudsigma/pycloudsigma"
 readme = "README.md"
 
 [tool.poetry.dependencies]
-python = ">=3.10,<3.13"
+python = ">=3.10,<3.15"
 "backports.ssl-match-hostname" = {version = ">=3.4.0.2", python = "<3.5"}
 configobj = ">=5.0.6"
 future = ">=0.18.2"
