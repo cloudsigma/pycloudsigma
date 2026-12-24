@@ -7,12 +7,29 @@ on:
       - ci/dev-requirements.lock
       - ci/dev-closure.json
       - ci/run_dev_offline.py
+      - ci/generate_dev_closure.py
+      - ci/test_generate_dev_closure.py
       - .github/workflows/dev-closure.yml
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  check-export:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Test and verify offline Poetry export
+        run: |
+          python -I -B ci/test_generate_dev_closure.py
+          python -I -B ci/generate_dev_closure.py --check
   dev-closure:
+    needs: check-export
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
