@@ -1,5 +1,8 @@
 # Live acceptance
 
+This post-merge workflow is separate from the [read-only PR gate](next-pr-gate.md).
+Both serialize access to the QA account. Manual dispatch is restricted to `master`.
+
 `ci/run_live_lifecycle.py` exercises create, read, update, read, delete and
 confirmed absence through the installed `cloudsigma` SDK. It always targets
 `https://next.cloudsigma.com/api/2.0/`. The default `tags` scenario creates one
@@ -26,7 +29,7 @@ Omit `CLOUDSIGMA_QA_SCENARIOS` to run only tags. Execute:
 python -I -B ci/run_live_lifecycle.py
 ```
 
-Run this only on trusted merged commits or manual dispatch of reviewed code.
+Run this only on trusted merged commits or manual dispatch of reviewed `master`.
 Do not expose QA secrets to fork pull requests. Use a CI timeout that leaves
 room for cleanup and avoid cancelling an active lifecycle job to replace it
 with a newer commit. Pin action revisions and install dependencies from the

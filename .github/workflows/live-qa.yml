@@ -7,11 +7,17 @@ on:
     - cron: '17 3 * * 1'
   workflow_dispatch:
 
+concurrency:
+  group: next-qa-account
+  cancel-in-progress: false
+  queue: max
+
 permissions:
   contents: read
 
 jobs:
   read-only-smoke:
+    if: github.ref == 'refs/heads/master' && github.repository == 'cloudsigma/pycloudsigma'
     name: Read-only next QA smoke
     runs-on: ubuntu-24.04
     timeout-minutes: 10

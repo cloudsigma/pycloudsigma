@@ -1,0 +1,77 @@
+name: Trusted NEXT read
+# GitHub-controlled fields only. Identify the same event across both workflows;
+# a title/body edit must not supersede an actual qualification.
+run-name: >-
+  ${{ (github.event.action != 'edited' || github.event.changes.base) && 'NEXT PR' || 'Ignored edit' }} ${{ github.event.number }} ${{ github.event.pull_request.head.sha }} ${{ github.event.pull_request.updated_at }}
+on:
+  pull_request_target:
+    branches: [master]
+    types: [opened, synchronize, reopened, edited]
+permissions: {}
+concurrency:
+  group: next-qa-account
+  cancel-in-progress: false
+  queue: max
+jobs:
+  begin:
+    if: >-
+      github.repository == 'cloudsigma/pycloudsigma' && github.ref == 'refs/heads/master' &&
+      github.event.repository.default_branch == 'master' &&
+      (github.event.action != 'edited' || github.event.changes.base)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: python3 -I -S -B ci/next_status.py pending
+        env:
+          GH_TOKEN: ${{ github.token }}
+  probe:
+    needs: begin
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      statuses: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: python3 -I -S -B ci/next_status.py current
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Fixed authenticated NEXT reads
+        timeout-minutes: 2
+        env:
+          CLOUDSIGMA_QA_USERNAME: ${{ secrets.CLOUDSIGMA_QA_USERNAME }}
+          CLOUDSIGMA_QA_PASSWORD: ${{ secrets.CLOUDSIGMA_QA_PASSWORD }}
+        run: python3 -I -S -B ci/next_probe.py
+  finish:
+    needs: [begin, probe]
+    if: ${{ !cancelled() && needs.begin.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: python3 -I -S -B ci/next_status.py finish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROBE_RESULT: ${{ needs.probe.result }}
