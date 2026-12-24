@@ -31,21 +31,36 @@ jobs:
           python -m build --no-isolation --wheel . --outdir sdk-dist
           python -m pip --isolated install --no-index --no-deps sdk-dist/*.whl
       - name: Run authenticated read-only smoke checks
+        id: smoke
         env:
           CLOUDSIGMA_QA_USERNAME: ${{ secrets.CLOUDSIGMA_QA_USERNAME }}
           CLOUDSIGMA_QA_PASSWORD: ${{ secrets.CLOUDSIGMA_QA_PASSWORD }}
           CLOUDSIGMA_QA_ENDPOINT: https://next.cloudsigma.com/api/2.0/
-        run: python -I -B ci/run_live_smoke.py
+        run: |
+          set -o pipefail
+          mkdir -p outputs
+          python -I -B ci/run_live_smoke.py | tee outputs/smoke.json
+          test -s outputs/smoke.json
+      - name: Upload sanitized smoke evidence
+        if: always() && (steps.smoke.outcome == 'success' || steps.smoke.outcome == 'failure')
+        uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808
+        with:
+          name: smoke-${{ github.run_id }}
+          path: outputs/smoke.json
+          if-no-files-found: error
       - name: Probe tunnel route availability
+        id: probe
         env:
           CLOUDSIGMA_QA_USERNAME: ${{ secrets.CLOUDSIGMA_QA_USERNAME }}
           CLOUDSIGMA_QA_PASSWORD: ${{ secrets.CLOUDSIGMA_QA_PASSWORD }}
           CLOUDSIGMA_QA_ENDPOINT: https://next.cloudsigma.com/api/2.0/
         run: |
           mkdir -p outputs
+          set -o pipefail
           python -I -B ci/run_tunnel_probe.py | tee outputs/tunnel-probe.json
+          test -s outputs/tunnel-probe.json
       - name: Upload sanitized tunnel probe evidence
-        if: always()
+        if: always() && (steps.probe.outcome == 'success' || steps.probe.outcome == 'failure')
         uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808
         with:
           name: tunnel-probe-${{ github.run_id }}
