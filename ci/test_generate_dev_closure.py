@@ -9,15 +9,15 @@ import tempfile
 import unittest
 
 PROJECT = '''[tool.poetry.dependencies]
-python = ">=3.10,<3.13"
+python = ">=3.10,<3.15"
 [tool.poetry.dev-dependencies]
 demo-pkg = "1.2"
 '''
-CONTENT = hashlib.sha256(b'{"dependencies": {"python": ">=3.10,<3.13"}, "dev-dependencies": '
+CONTENT = hashlib.sha256(b'{"dependencies": {"python": ">=3.10,<3.15"}, "dev-dependencies": '
                          b'{"demo-pkg": "1.2"}, "extras": null, "source": null}').hexdigest()
 HEADER = f'''[metadata]
 lock-version = "2.1"
-python-versions = ">=3.10,<3.13"
+python-versions = ">=3.10,<3.15"
 content-hash = "{CONTENT}"
 '''
 PACKAGE = f'''[[package]]

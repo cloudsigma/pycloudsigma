@@ -6,7 +6,7 @@ from setuptools import setup
 setup(
     name='cloudsigma',
     version=run_path('src/cloudsigma/version.py')['__version__'],
-    python_requires='>=3.10,<3.13',
+    python_requires='>=3.10,<3.15',
     packages=['cloudsigma'],
     package_dir={'': 'src'},
     author='CloudSigma AG',
@@ -22,6 +22,8 @@ setup(
         'Programming Language :: Python :: 3.10',
         'Programming Language :: Python :: 3.11',
         'Programming Language :: Python :: 3.12',
+        'Programming Language :: Python :: 3.13',
+        'Programming Language :: Python :: 3.14',
         'License :: OSI Approved :: BSD License',
         'Intended Audience :: System Administrators',
         'Intended Audience :: Developers',

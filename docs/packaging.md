@@ -30,7 +30,7 @@ Start in a clean checkout and fresh virtual environment on a supported Linux
 x86-64 interpreter. Substitute its minor version for 3.12 below.
 
 ```sh
-python -m pip --isolated install --index-url https://pypi.org/simple --require-hashes -r ci/requirements-3.12.lock
+python -m pip --isolated install --index-url https://pypi.org/simple --only-binary=:all: --require-hashes -r ci/requirements-3.12.lock
 python -m build --no-isolation --wheel . --outdir direct-dist
 python -m build --no-isolation . --outdir sdk-dist
 python -m pip --isolated install --no-index --no-deps sdk-dist/*.whl
@@ -46,21 +46,41 @@ The SDK contains only the `cloudsigma` Python modules. Templates under
 `src/testing` were never in either artifact. Review source and README for
 sensitive data before publication; file allowlists cannot detect embedded secrets.
 
-## Python 3.13 and 3.14 assessment (2026-12-24)
+## Python 3.13 and 3.14 qualification (2026-12-24)
 
-Support remains CPython 3.10–3.12. On Linux x86-64, repeat this download-only
-probe with `3.13` and `3.14` to see why the existing lock cannot be reused:
+The development tree targets **CPython 3.10–3.14**. The published **3.0.0**
+wheel and tag still require `>=3.10,<3.13`; do not override that restriction
+or publish qualification builds. These results are for the source candidate,
+not a new release or a hosted CI result.
+
+On Linux x86-64, standard GIL builds of CPython 3.12.3 (regression),
+3.13.18 and 3.14.11 passed
+both build paths, all three package checks, all 507 guarded installed-wheel
+tests and the separate [development checks](../ci/README.md). Each used a
+fresh SDK environment and a different fresh development environment, with
+binary-only hash-locked installs and `pip check`. The offline export matched
+and all four generator tests passed on each. Both CI matrices cover all five
+minors; review their results again on the exact revision before release.
+
+### Reviewing a new SDK lock
+
+A cp312 artifact hash does not authorize a cp313 or cp314 wheel. Select files
+on the actual target interpreter in a disposable environment, for example
+from the repository root with a new empty scratch directory `$tmp`:
 
 ```sh
-python -m pip --isolated download --index-url https://pypi.org/simple --only-binary=:all: --no-deps --python-version 3.13 --require-hashes -r ci/requirements-3.12.lock --dest probe
+cut -d' ' -f1 ci/requirements-3.12.lock > "$tmp/pins.txt"
+python -m pip --isolated download --only-binary=:all: --no-deps \
+  --index-url https://pypi.org/simple -r "$tmp/pins.txt" --dest "$tmp/wheels"
+sha256sum "$tmp"/wheels/*.whl
 ```
 
-Both targets selected different `charset-normalizer==3.5.2` wheels (cp313,
-cp314) rejected by the cp312 hash. Separately probing `simplejson==3.19.3`
-selected a cp313 wheel and a pure Python wheel for 3.14. These are artifact
-selection results, **not** evidence of runtime incompatibility or passing
-interpreter tests. Neither target has a reviewed SDK lock or installed-suite
-result here. Before widening support, qualify each target's wheel hashes,
-review the Poetry resolution and exporter policy, extend both CI matrices,
-and pass the archive, installed SDK and development checks on actual target
-interpreters. Do not remove hashes or relax the current pins to test a new target.
+This is **selection only**, not an install. Check one wheel per exact pin:
+match its top-level metadata, filename, size and SHA-256 to a non-yanked
+wheel at `https://pypi.org/pypi/<name>/<version>/json`. Review the resulting
+per-minor lock, then install it with full dependency checking as above.
+All 19 pins stayed fixed for these targets. Only `charset-normalizer`,
+`simplejson` and `tomli` hashes changed from 3.12. All three use cp313
+wheels on 3.13; 3.14 uses cp314 for `charset-normalizer` and pure Python
+wheels for the other two. These locks do not qualify free-threaded builds,
+other operating systems or other architectures.
