@@ -1,5 +1,5 @@
 """GitHub-only control plane. Never reads QA credentials or imports the SDK."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import http.client
 import json
 import os
@@ -54,8 +54,12 @@ def sha(value):
     return value
 
 
+def timestamp(stamp):
+    return datetime.strptime(stamp, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
+
+
 def fresh(stamp):
-    observed = datetime.strptime(stamp, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
+    observed = timestamp(stamp)
     require(-30 <= (datetime.now(timezone.utc) - observed).total_seconds() <= 1800)
 
 
@@ -96,12 +100,56 @@ def run_identity(run):
             identity(run['actor']), identity(run['triggering_actor']))
 
 
+def live_history(live_id):
+    # Reruns keep the original creation date in the list. Cover GitHub's
+    # 30-day rerun and 35-day execution limits, plus a day of margin. Filter
+    # by creation, not head_sha (workflow_run runs on the default branch).
+    since = (datetime.now(timezone.utc) - timedelta(days=66)).date().isoformat()
+    path = (f'/actions/workflows/{live_id}/runs?event=workflow_run&per_page=100'
+            f'&exclude_pull_requests=true&created=%3E%3D{since}')
+    runs = []
+    total = None
+    for page in range(1, 11):
+        data = github(f'{path}&page={page}')
+        count = number(data['total_count'])
+        if page == 1:
+            total = count
+        # GitHub caps filtered searches at 1,000. Reject a possibly clipped
+        # result, short pages and pagination drift rather than guessing.
+        batch = data['workflow_runs']
+        require(count == total < 1000 and len(batch) == min(100, total - len(runs)))
+        runs.extend(batch)
+        if len(runs) == total:
+            break
+    require(len({number(r['id']) for r in runs}) == len({number(r['run_number']) for r in runs}) == total)
+    for run in runs:
+        require(run['workflow_id'] == live_id and run['event'] == 'workflow_run'
+                and run['path'] == '.github/workflows/' + LIVE
+                and re.fullmatch(r'NEXT live [0-9a-f]{40} [1-9][0-9]*/[1-9][0-9]*', run['display_title']))
+    return runs
+
+
+def newest(runs):
+    latest = max(runs, key=lambda r: number(r['run_number']))
+    start = timestamp(latest['run_started_at'])
+    for other in runs:
+        if other is latest:
+            continue
+        # Run numbers don't advance on rerun. Even a cancelled lower-number
+        # attempt must have demonstrably finished before this attempt began.
+        require(number(other['id']) != latest['id'] and number(other['run_number']) < latest['run_number']
+                and number(other['run_attempt']) and other['status'] == 'completed' and other['conclusion']
+                and timestamp(other['run_started_at']) <= timestamp(other['updated_at']) < start)
+    return latest
+
+
 class Gate:
     def __init__(self, event, env):
         repository(event['repository'])
         require(env['GITHUB_EVENT_NAME'] == 'workflow_run' and env['GITHUB_REPOSITORY'] == REPO
                 and env['GITHUB_REF'] == 'refs/heads/master' and event['action'] == 'completed'
                 and event['repository']['default_branch'] == 'master')
+        self.stage = 'event'
         self.base = sha(env['GITHUB_SHA'])
         require(env['GITHUB_WORKFLOW_SHA'] == self.base)
         self.actor = (number(int(env['GITHUB_ACTOR_ID'])), env['GITHUB_ACTOR'], env['GITHUB_TRIGGERING_ACTOR'])
@@ -133,6 +181,7 @@ class Gate:
                 and base['ref'] == 'master' and base['repo']['id'] == REPO_ID and base['sha'] == self.base)
 
     def bind(self, candidate):
+        self.stage = 'pull binding'
         # GitHub can omit pull_requests for forks. Never guess based on a
         # branch name, actor, PR text or candidate-produced file. Reject an
         # ambiguous SHA even if a webhook happened to identify just one PR.
@@ -155,6 +204,7 @@ class Gate:
                 and github('/git/ref/heads/master')['object']['sha'] == self.base)
 
     def check_candidate(self, success):
+        self.stage = 'candidate attempt'
         require(workflow(CANDIDATE, 'NEXT wheel qualification') == CANDIDATE_ID)
         candidate = github(f'/actions/runs/{self.source[0]}')
         require(run_identity(candidate) == self.key and candidate['status'] == 'completed'
@@ -165,12 +215,11 @@ class Gate:
         data = github(f'/actions/workflows/{CANDIDATE_ID}/runs?event=pull_request&head_sha={self.head}&per_page=100')
         runs = data['workflow_runs']
         require(0 < len(runs) == data['total_count'] <= 100)
-        latest = max(runs, key=lambda r: r['run_number'])
+        latest = newest(runs)
         require(run_identity(latest) == self.key and latest['status'] == 'completed'
                 and latest['conclusion'] == candidate['conclusion'])
-        for other in runs:
-            if other['id'] != candidate['id'] and other['run_attempt'] > 1:
-                require(other['status'] == 'completed' and other['run_started_at'] < candidate['run_started_at'])
+        require(latest['run_started_at'] == candidate['run_started_at']
+                and latest['updated_at'] == candidate['updated_at'])
         if success:
             require(candidate['conclusion'] == 'success' and recipe(self.base) == recipe(self.head))
             data = github('/actions/runs/%d/attempts/%d/jobs?per_page=100' % self.source)
@@ -186,14 +235,25 @@ class Gate:
         self.bind(candidate)
 
     def check_live(self):
+        self.stage = 'live history'
         live_id = workflow(LIVE, 'Trusted NEXT read')
-        data = github(f'/actions/workflows/{live_id}/runs?event=workflow_run&per_page=100&exclude_pull_requests=true')
-        # No fallback if this run has fallen outside the bounded window.
-        latest = max((r for r in data['workflow_runs'] if r['display_title'].startswith(self.prefix)),
-                     key=lambda r: r['run_number'])
+        runs = live_history(live_id)
+        matching = [r for r in runs if r['display_title'].startswith(self.prefix)]
+        require(0 < len(matching) <= 100)
+        latest = newest(matching)
+        self.stage = 'live attempt'
+        # A lower-number rerun can be visible in run detail before the list.
+        # Bound the fan-out and reject disagreement, including cancellation.
+        for listed in matching:
+            detail = github('/actions/runs/%d' % listed['id'])
+            require(run_identity(detail) == run_identity(listed)
+                    and all(detail[k] == listed[k] for k in ('status', 'conclusion', 'run_started_at')))
+            if listed is not latest:
+                require(detail['updated_at'] == listed['updated_at'])
         require(run_identity(latest)[:2] == self.live and latest['workflow_id'] == live_id
                 and latest['event'] == 'workflow_run' and latest['path'] == '.github/workflows/' + LIVE
                 and latest['display_title'] == self.title and latest['status'] == 'in_progress'
+                and latest['conclusion'] is None
                 and latest['head_sha'] == self.base and latest['head_branch'] == 'master'
                 and latest['head_repository']['id'] == REPO_ID)
         require((latest['actor']['id'], latest['actor']['login'], latest['triggering_actor']['login']) == self.actor)
@@ -213,6 +273,7 @@ class Gate:
     def current(self, success=True):
         self.check_live()
         self.check_candidate(success)
+        self.stage = 'pending receipt'
         self.verify(self.status(), 'pending')
 
     def publish(self, state):
@@ -224,24 +285,43 @@ class Gate:
         else:
             self.current(success=state == 'success')
         payload = {'context': CONTEXT, 'description': self.description, 'state': state, 'target_url': self.url}
+        self.stage = 'status write'
         receipt = github(f'/statuses/{self.head}', payload)
-        receipt_id = self.verify(receipt, state)
+        self.stage = 'status receipt'
         try:
+            receipt_id = self.verify(receipt, state)
             require(self.verify(self.status(), state) == receipt_id)
             if state == 'success':
                 self.check_live()
                 self.check_candidate(True)
+                self.stage = 'final receipt'
                 require(self.verify(self.status(), state) == receipt_id)
         except Exception:
-            # No atomic compare-and-set exists. Revoke only our own latest
-            # green if a race is detected, never replace a newer attempt.
-            if state == 'success' and self.verify(self.status(), state) == receipt_id:
-                failure = github(f'/statuses/{self.head}', dict(payload, state='failure'))
-                require(self.verify(failure, 'failure') == self.verify(self.status(), 'failure'))
+            if state == 'success':
+                self.revoke(receipt, payload)
             raise
+
+    def revoke(self, receipt, payload):
+        # No compare-and-set. Even a malformed 201 may have written green.
+        # Never infer its ID from history or retry an uncertain write. Only
+        # a fresh, independent latest row may establish exact ownership.
+        try:
+            receipt_id = number(receipt['id'])
+            latest = self.status()
+            require(self.verify(latest, 'success') == receipt_id)
+            # Missing response fields can be reconciled by ID, conflicting
+            # claims about the creator or attempt cannot.
+            for key in ('creator', 'context', 'description', 'target_url', 'state'):
+                require(key not in receipt or receipt[key] == latest[key])
+            failure = github(f'/statuses/{self.head}', dict(payload, state='failure'))
+            require(self.verify(failure, 'failure') == self.verify(self.status(), 'failure'))
+        except Exception:
+            # Preserve the original gate error. No response details in logs.
+            print('NEXT success revocation unconfirmed; manual reconciliation required')
 
 
 def main(mode):
+    gate = None
     try:
         gate = Gate(json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_bytes()), os.environ)
         if mode == 'current':
@@ -252,7 +332,7 @@ def main(mode):
             require(mode == 'pending')
             gate.publish('pending')
     except Exception:
-        print('NEXT evidence unavailable, stale or invalid')
+        print('NEXT evidence unavailable, stale or invalid at', gate.stage if gate else 'event')
         return 1
     return 0
 

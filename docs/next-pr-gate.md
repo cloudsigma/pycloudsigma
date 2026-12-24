@@ -68,9 +68,28 @@ PR at the captured head, the current master base and matching run links.
 Empty links are accepted only for forks, with independent
 [commit association](https://docs.github.com/en/rest/commits/commits#list-pull-requests-associated-with-a-commit)
 and direct PR lookup. Run titles are assertions to verify, not authority.
-Only the latest candidate run number for this SHA and the newest matching live
-run can qualify. Lookups are bounded to 100; overflow, ambiguity or stale data
-must block. Update the branch and requalify if the base changes.
+Only the highest-numbered candidate and matching live runs can qualify.
+A rerun keeps its number. For **both** histories every earlier same-head run
+must be completed with a conclusion, and its latest attempt must satisfy
+`run_started_at <= updated_at < qualifying run_started_at`. Ties, overlaps,
+queued reruns and later lower-number attempts (even cancelled or failed) block.
+For every matching live run, the list and individual run detail must agree on
+identity, attempt, start, status and conclusion, plus update time for prior
+runs. If blocked, let attempts settle and rerun the latest candidate in full.
+Update the branch and requalify if the base changes.
+
+The live SHA is **master**, not the PR head. Scan the complete live workflow
+list from the UTC date 66 days ago, covering the documented
+[30-day rerun window](https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-workflow-runs/re-running-workflows-and-jobs)
+plus [35-day workflow lifetime](https://docs.github.com/en/actions/reference/limits)
+and margin. List `created_at` stays at original creation, not rerun start.
+Fetch pages of 100, rejecting count drift, short pages, duplicate IDs/numbers,
+malformed titles or the [1,000-result search cap](https://docs.github.com/en/rest/actions/workflow-runs).
+More than 100 **same-head** live or candidate runs block. Monitor counts, API
+budget and timeouts: at cap halt merges and review a narrower partitioned
+lookup, never truncate history. Revisit these bounds if GitHub limits change.
+Do not delete history: list/detail reads are not snapshots, and deleted runs,
+eventual consistency or intervening writes cannot be reliably detected.
 
 1. Post `pending` to the exact **head**, including on a failed candidate with
    valid binding. A new candidate, including a same-SHA edit or re-run, must
@@ -86,7 +105,14 @@ must block. Update the branch and requalify if the base changes.
    replay, credentials or reads is not a pass. Verify receipt, creator (expected
    `github-actions[bot]`, user ID `41898282`, **not** an App ID) and most recent
    status, revalidate after success and try to revoke our own green if stale.
-   Missing permissions, uncertain writes or cancellation must block. Re-run
+   A malformed success receipt still enters reconciliation. Only an explicit
+   positive receipt ID and independently verified **latest** fresh success
+   with that exact ID, bot identity, context, PR, both attempts and URL allow
+   a best-effort failure POST. Conflicting identity fields, missing ID, lost
+   response, unreadable history or a superseding status forbid that write.
+   Static error stages contain no API bodies; an unconfirmed revocation needs
+   manual reconciliation, not a blind retry. Missing permissions, uncertain
+   writes or cancellation must block. Re-run
    **all** jobs on the latest candidate if needed, not just failed live jobs.
 
 GitHub statuses are shared by SHA and do not expire. There is no atomic
@@ -94,7 +120,10 @@ compare-and-set. An old green can remain while a new attempt is queued, if
 pending fails or if the final writer is interrupted after POST. **At merge**,
 independently require the newest successful candidate and live attempts for
 this exact PR/base/head, all jobs and steps successful, and matching latest
-status. Check freshness (30 minutes from candidate attempt start, completed
+status. Inspect lower-number attempts, timestamps and cancellations too, not
+just the maximum run number. Confirm the actual creator ID, login and Bot type
+and compare the receipt ID with the latest row if available. Check freshness
+(30 minutes from candidate attempt start, completed
 job and status), including on reopens, same-SHA edits and reruns. Block on
 conflicts, cancellation, missing approval, missing trigger, stale or ambiguous
 results. Never substitute a label, manual green or privileged PR dispatch.
@@ -104,9 +133,11 @@ for both run IDs using `RUN` and `ATTEMPT`):
 ```sh
 R=cloudsigma/pycloudsigma
 H=$(gh api "repos/$R/pulls/$PR" --jq '.head.sha')
-gh api "repos/$R/commits/$H/statuses?per_page=100" --jq '[.[]|select((.context|ascii_downcase)=="next/live-read")][0] | {state,created_at,description,target_url,creator:.creator.login}'
-gh api "repos/$R/actions/workflows/next-candidate.yml/runs?event=pull_request&head_sha=$H&per_page=100" --jq '.workflow_runs[]|[.display_title,.run_number,.id,.run_attempt,.status,.conclusion]'
-gh api "repos/$R/actions/workflows/next-live.yml/runs?event=workflow_run&per_page=100" --jq '.workflow_runs[]|[.display_title,.run_number,.id,.run_attempt,.status,.conclusion]'
+gh api "repos/$R/commits/$H/statuses?per_page=100" --jq '[.[]|select((.context|ascii_downcase)=="next/live-read")][0] | {id,state,created_at,description,target_url,creator:(.creator|{login,id,type})}'
+gh api "repos/$R/actions/workflows/next-candidate.yml/runs?event=pull_request&head_sha=$H&per_page=100" --jq '.workflow_runs[]|[.display_title,.run_number,.id,.run_attempt,.status,.conclusion,.run_started_at,.updated_at]'
+SINCE=$(date -u -d '66 days ago' +%F) # GNU date
+gh api --paginate "repos/$R/actions/workflows/next-live.yml/runs?event=workflow_run&created=%3E%3D$SINCE&per_page=100&exclude_pull_requests=true" --jq '.workflow_runs[]|[.display_title,.run_number,.id,.run_attempt,.status,.conclusion,.run_started_at,.updated_at]'
+gh api "repos/$R/actions/runs/$RUN" --jq '[.display_title,.run_number,.id,.run_attempt,.status,.conclusion,.run_started_at,.updated_at]'
 gh api "repos/$R/actions/runs/$RUN/attempts/$ATTEMPT/jobs" --jq '.jobs[]|[.name,.head_sha,.conclusion,[.steps[]|[.name,.conclusion]]]'
 gh pr checks "$PR" -R "$R"
 ```
@@ -149,7 +180,7 @@ before releasing the account. Only trusted `master` runs may dispatch live QA.
    the candidate, blocks the reads and yields no live success. Then fix
    it on a new head. Verify pending → success and
    attempt links, provider-error blocking in an isolated rehearsal, stale-head
-   and re-run rejection, cancellation, full replay on title-only edit, retarget, draft,
+   and re-run rejection (including lower-number cancellations), full replay on title-only edit, retarget, draft,
    [fork approval](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks)
    and [Dependabot](https://docs.github.com/en/code-security/reference/supply-chain-security/troubleshoot-dependabot/dependabot-on-actions)
    behavior. Confirm effective API permissions and status creator; do not

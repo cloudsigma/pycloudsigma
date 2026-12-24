@@ -165,6 +165,8 @@ class GateTests(unittest.TestCase):
                          event='workflow_run', head_sha=BASE, head_branch='master', status='in_progress',
                          display_title=f'NEXT live {HEAD} 20/1', conclusion=None)
         self.lives = [self.live]
+        self.live_detail = deepcopy(self.live)
+        self.previous_detail = self.predecessor()
         self.runs = [self.source]
         self.job = {'name': 'NEXT candidate contract', 'run_id': 20, 'run_attempt': 1, 'head_sha': HEAD,
                     'head_branch': 'feature', 'completed_at': STAMP, 'status': 'completed', 'conclusion': 'success',
@@ -187,7 +189,14 @@ class GateTests(unittest.TestCase):
             row = dict(payload, creator=BOT, id=len(self.rows) + 1, created_at=STAMP)
             self.rows.insert(0, row)
             return row
+        if path.startswith('/actions/workflows/700/runs?'):
+            self.assertRegex(path, r'^/actions/workflows/700/runs\?event=workflow_run&per_page=100'
+                                   r'&exclude_pull_requests=true&created=%3E%3D\d{4}-\d{2}-\d{2}&page=\d+$')
+            offset = (int(path.rsplit('=', 1)[1]) - 1) * 100
+            return {'total_count': len(self.lives), 'workflow_runs': self.lives[offset:offset + 100]}
         return {
+            '/actions/runs/42': self.live_detail,
+            '/actions/runs/41': self.previous_detail,
             '/actions/workflows/next-candidate.yml': self.workflow,
             '/actions/workflows/next-live.yml': dict(self.workflow, id=700, path=self.live['path'],
                                                      name='Trusted NEXT read'),
@@ -195,8 +204,6 @@ class GateTests(unittest.TestCase):
             '/actions/runs/20/attempts/1/jobs?per_page=100': {'total_count': len(self.jobs), 'jobs': self.jobs},
             f'/actions/workflows/466967392/runs?event=pull_request&head_sha={HEAD}&per_page=100':
                 {'total_count': len(self.runs), 'workflow_runs': self.runs},
-            '/actions/workflows/700/runs?event=workflow_run&per_page=100&exclude_pull_requests=true':
-                {'workflow_runs': self.lives},
             '/pulls/11': self.pr,
             f'/git/trees/{HEAD}?recursive=1': self.tree,
             f'/git/trees/{BASE}?recursive=1': self.baseline,
@@ -278,6 +285,75 @@ class GateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.gate.publish('success')
         self.assertEqual(len(self.rows), 1)
+
+    def predecessor(self, **changes):
+        run = dict(self.live, id=41, run_number=9, run_attempt=2, run_started_at=STALE,
+                   updated_at=STALE, status='completed', conclusion='cancelled',
+                   display_title=f'NEXT live {HEAD} 19/1')
+        return dict(run, **changes)
+
+    def test_lower_number_live_rerun_must_finish_strictly_before_current_attempt(self):
+        self.gate.publish('pending')
+        later = (datetime.now(timezone.utc) + timedelta(seconds=10)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        for changes in [dict(status='queued', conclusion=None), dict(status='in_progress', conclusion=None),
+                        dict(status='waiting', conclusion=None), dict(updated_at=STAMP),
+                        dict(run_started_at=STAMP, updated_at=later, conclusion='failure'),
+                        dict(run_started_at=later, updated_at=later, conclusion='cancelled'),
+                        dict(run_started_at=STAMP, updated_at=STALE), dict(run_attempt=False),
+                        dict(run_number=10), dict(id=42), dict(conclusion=None)]:
+            self.lives[:] = [self.live, self.predecessor(**changes)]
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.gate.publish('success')
+        self.assertEqual([r['state'] for r in self.rows], ['pending'])
+        self.lives[:] = [self.predecessor(), self.live]
+        self.gate.publish('success')
+
+    def test_stale_live_list_cannot_hide_changed_current_attempt(self):
+        for change in [dict(run_attempt=2), dict(status='completed', conclusion='cancelled'),
+                       dict(run_started_at=STALE), dict(triggering_actor=BOT)]:
+            with patch.dict(self.live_detail, change), self.assertRaises(ValueError):
+                self.gate.publish('pending')
+        self.assertFalse(self.rows)
+
+    def test_lower_run_detail_disagreement_cannot_hide_a_rerun(self):
+        self.lives.append(self.predecessor())
+        self.gate.publish('pending')
+        for change in [dict(run_attempt=3), dict(status='queued'), dict(updated_at=STAMP),
+                       dict(conclusion='failure'), dict(run_started_at=STAMP)]:
+            with patch.dict(self.previous_detail, change), self.assertRaises(ValueError):
+                self.gate.publish('success')
+        self.assertEqual(len(self.rows), 1)
+
+    def test_candidate_overlapping_completed_rerun_is_not_authoritative(self):
+        self.runs.append(dict(self.source, id=19, run_number=9, run_attempt=2,
+                              run_started_at=STALE, updated_at=STAMP, conclusion='cancelled'))
+        with self.assertRaises(ValueError):
+            self.gate.publish('pending')
+        self.assertFalse(self.rows)
+
+    def test_complete_live_history_paginates_and_checks_older_pages(self):
+        self.lives.extend(dict(self.live, id=100 + n, run_number=100 + n,
+                               display_title=f'NEXT live {BASE} {100 + n}/1') for n in range(99))
+        self.lives.append(self.predecessor())
+        self.gate.publish('pending')
+        self.lives[-1]['updated_at'] = STAMP
+        with self.assertRaises(ValueError):
+            self.gate.publish('success')
+        self.assertEqual(len(self.rows), 1)
+
+    def test_partial_drifting_capped_or_duplicate_history_blocks(self):
+        batch = [dict(self.live, id=100 + n, run_number=100 + n) for n in range(100)]
+        for total, first, second in [(1000, batch, None), (2, [self.live], None), (101, batch, self.live),
+                                     (101, batch, batch[0]), (1, [], None)]:
+            pages = [dict(total_count=total, workflow_runs=first),
+                     dict(total_count=102 if second is self.live else total, workflow_runs=[second])]
+            with patch.object(next_status, 'github', side_effect=pages), self.assertRaises(ValueError):
+                next_status.live_history(700)
+
+    def test_ambiguous_live_titles_block(self):
+        self.lives.append(self.predecessor(display_title='NEXT live ' + HEAD))
+        with self.assertRaises(ValueError):
+            self.gate.publish('pending')
 
     def test_failed_candidate_resets_old_green_but_cannot_probe(self):
         self.success()
@@ -390,12 +466,88 @@ class GateTests(unittest.TestCase):
         with patch.object(self.gate, 'status', return_value=dict(self.rows[1], state='pending', id=90)), self.assertRaises(ValueError):
             self.gate.publish('pending')
 
+    def test_malformed_success_201_reconciles_verified_latest_id_then_revokes(self):
+        self.gate.publish('pending')
+
+        def malformed(path, payload=None):
+            row = self.api(path, payload)
+            if payload and payload['state'] == 'success':
+                return {'id': row['id']}
+            return row
+
+        with patch.object(next_status, 'github', side_effect=malformed), self.assertRaises(KeyError):
+            self.gate.publish('success')
+        self.assertEqual([r['state'] for r in self.rows], ['failure', 'success', 'pending'])
+
+    def test_malformed_receipt_without_reconcilable_id_or_with_conflict_never_overwrites(self):
+        for changes in [dict(id=None), dict(id=True), dict(id=999), dict(creator=USER),
+                        dict(description='another attempt'), dict(state='pending')]:
+            self.gate.publish('pending')
+
+            def conflict(path, payload=None):
+                row = self.api(path, payload)
+                return dict(row, **changes) if payload and payload['state'] == 'success' else row
+
+            with patch.object(next_status, 'github', side_effect=conflict), self.assertRaises(ValueError):
+                self.gate.publish('success')
+            self.assertEqual(self.rows[0]['state'], 'success')
+        self.assertFalse(any(row['state'] == 'failure' for row in self.rows))
+
+    def test_transient_readback_error_revokes_only_after_independent_success_read(self):
+        self.gate.publish('pending')
+        original = self.gate.status
+        reads = 0
+
+        def transient():
+            nonlocal reads
+            reads += 1
+            if reads == 2:
+                raise OSError(SECRET)
+            return original()
+
+        with patch.object(self.gate, 'status', side_effect=transient), self.assertRaises(OSError):
+            self.gate.publish('success')
+        self.assertEqual([r['state'] for r in self.rows], ['failure', 'success', 'pending'])
+
+    def test_unavailable_readback_or_lost_post_response_never_blindly_writes_failure(self):
+        for lost_post in [False, True]:
+            self.gate.publish('pending')
+
+            def unavailable(path, payload=None):
+                row = self.api(path, payload)
+                if ((lost_post and payload and payload['state'] == 'success') or
+                        (not lost_post and '/statuses?' in path and self.rows[0]['state'] == 'success')):
+                    raise OSError(SECRET)
+                return row
+
+            with patch.object(next_status, 'github', side_effect=unavailable), self.assertRaises(OSError):
+                self.gate.publish('success')
+            self.assertEqual(self.rows[0]['state'], 'success')
+        self.assertFalse(any(row['state'] == 'failure' for row in self.rows))
+
+    def test_superseding_status_or_unverified_creator_and_attempt_prevent_revocation(self):
+        for change in [dict(id=300), dict(creator=USER), dict(creator=dict(BOT, type='User')),
+                       dict(description='different run'), dict(target_url='different attempt'),
+                       dict(state='pending'), dict(created_at=STALE), dict(context='NEXT/live-read')]:
+            self.gate.publish('pending')
+
+            def superseded(path, payload=None):
+                row = self.api(path, payload)
+                if payload and payload['state'] == 'success':
+                    self.rows.insert(0, dict(row, **change))
+                return row
+
+            with patch.object(next_status, 'github', side_effect=superseded), self.assertRaises(ValueError):
+                self.gate.publish('success')
+            self.assertFalse(any(row['state'] == 'failure' for row in self.rows))
+
     def test_github_errors_fail_closed_without_logging_details(self):
         output = StringIO()
         with patch.dict(os.environ, dict(self.env, GITHUB_EVENT_PATH='event'), clear=True), \
              patch.object(Path, 'read_bytes', return_value=json.dumps(self.event).encode()), \
              patch.object(next_status, 'github', side_effect=OSError(SECRET)), redirect_stdout(output):
             self.assertEqual(next_status.main('pending'), 1)
+        self.assertEqual(output.getvalue().strip(), 'NEXT evidence unavailable, stale or invalid at live history')
         self.assertNotIn(SECRET, output.getvalue())
         self.assertFalse(self.rows)
 
