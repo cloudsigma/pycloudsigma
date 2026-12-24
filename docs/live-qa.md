@@ -1,23 +1,21 @@
 # Reading the next QA gate
 
-The automatic master workflow runs two independent, required collection GETs
-on the same next QA endpoint with `limit=1`:
+The automatic master workflow requires five SDK checks: profile, locations,
+capabilities, usage and `virtual_routers.list`. The last calls
+`cloudsigma.virtual_router.VirtualRouter.list({'limit': 1})` on
+`/api/2.0/virtual_routers/` and requires a list of objects. Empty is valid.
+A 404, malformed result or transport failure fails smoke. There is no fallback,
+optional tunnel skip or request to the retired `/virtualrouters/` or `/tunnels/`
+resources. This does not test router provisioning or IPsec actions.
 
-| Smoke check | SDK binding | Path relative to `/api/2.0/` |
-| --- | --- | --- |
-| `virtualrouters.list` | `resource.VirtualRouters.list` (legacy) | `virtualrouters/` |
-| `virtual_routers.list` | `virtual_router.VirtualRouter.list` (modern) | `virtual_routers/` |
+After successful smoke the independent route probe requires HTTP 200 on the
+API root, `capabilities/`, `cloud_status/` and `virtual_routers/?limit=1`.
+It refuses redirects and verifies the raw router page has an `objects` array
+of mappings and a `meta` mapping. Neither check follows pagination.
 
-Neither check retries against the other route. A 404 on either fails smoke,
-even when the other passes. Only `vpn_tunnels.list` tolerates a client 404.
-The separate tunnel probe still requires successful smoke, and owned-resource
-lifecycle remains gated on the entire read-only job.
-
-Inspect `smoke-<run_id>` for check names, statuses, HTTP error codes when
-available and totals. A skipped probe has no expected artifact; a probe that
-ran must supply `tunnel-probe-<run_id>`. Do not infer lifecycle coverage from
-successful reads. If legacy alone returns 404, ask the next API owner to
-confirm route availability, account scope or retirement before proposing any
-policy change. Share only run references and sanitized statuses. Keep the
-release gate closed pending resolution; do not switch routes or run mutations
-as a diagnostic.
+Inspect `smoke-<run_id>` for statuses and totals, and `route-probe-<run_id>`
+for sanitized read evidence when the probe ran. A skipped probe is not a pass.
+The entire read-only job gates the [owned tag and 1 GiB drive lifecycle](live-acceptance.md).
+Verify `owned-resource-lifecycle-<run_id>` for both scenarios, including cleanup
+and confirmed absence. Do not infer lifecycle coverage from successful reads.
+Share only run references and sanitized statuses.

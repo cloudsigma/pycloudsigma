@@ -108,7 +108,7 @@ class CollectionReadTests(TestCase):
 
     def test_raw_decoder_not_overridden_legacy_scoped_policy(self):
         # New raw GET explicitly uses the generic numeric policy, not Decimal readers.
-        from cloudsigma.router_reads import _RawReadClient
+        from cloudsigma._raw_read import _RawReadClient
         from cloudsigma.generic import GenericClient
         self.assertIs(_RawReadClient.get_raw, GenericClient.get_raw)
         # A cached response object must be copied, not merely returned.

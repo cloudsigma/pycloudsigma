@@ -151,11 +151,25 @@ class OperationInventoryTests(unittest.TestCase):
 
     def test_all_reviewed_method_owners(self):
         for row in rows():
-            if row['scope'] != 'adjacent':
+            if row['scope'] == 'current':
                 with self.subTest(operation=row['operation']):
                     cls, _ = resolve(row)
                     kind = 'direct' if cls.__name__ == row['owner'] else 'inherited'
                     self.assertEqual(row['binding_kind'], kind)
+
+    def test_historical_routes_are_archived_not_coverage(self):
+        contract = json.loads((docs.ROOT / 'contract.json').read_bytes())['operations']
+        for row in rows():
+            if row['scope'] != 'historical':
+                continue
+            with self.subTest(operation=row['operation']):
+                self.assertEqual((row['binding_kind'], row['binding'], row['owner']),
+                                 ('retired', '', ''))
+                self.assertTrue(row['notes'].startswith('Former SDK binding: '))
+                mapping = contract[int(row['contract_indexes'])]['sdk_mapping']
+                self.assertIn(mapping['status'], ('retired', 'unmapped'))
+                self.assertEqual(mapping['symbols'], [])
+                self.assertEqual(mapping['assertions'], [])
 
     def test_missing_or_substituted_symbol_is_rejected(self):
         from cloudsigma.virtual_router import VirtualRouter

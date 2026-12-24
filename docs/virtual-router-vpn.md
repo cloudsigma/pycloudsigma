@@ -22,9 +22,8 @@ action acknowledges acceptance; callers must read router configuration and
 status to establish convergence. `ipsec_capabilities(uuid)` and
 `ipsec_status(uuid)` expose the documented read-only routes.
 
-The historical `/api/2.0/tunnels/` collection is registered by the provider
-but its collection GET currently returns 404. It is therefore not used for
-discovery by this SDK. `/api/v1/vpn/ipsec/*` belongs to an internal
+V3 removes standalone `/api/2.0/tunnels/` access. Neither discovery nor
+scoped actions fall back to that route. `/api/v1/vpn/ipsec/*` belongs to an internal
 Manager/OPNsense facade documented separately and is not a public CloudSigma
 customer route.
 

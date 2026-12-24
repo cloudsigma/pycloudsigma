@@ -73,7 +73,7 @@ page = servers.list_raw(query_params={"limit": 10})
    preserves fractional numbers as `Decimal`. A calculator quote is not a
    purchase; never use `Subscriptions.create_raw()` to test a price.
 5. **Routers:** migrate legacy `/virtualrouters/` integrations deliberately,
-   not by renaming the class or replacing a URL. Use the [modern guides](README.md#virtual-routers).
+   not by renaming the class or replacing a URL. See [replacing legacy routers](#replacing-legacy-routers).
    For full PUT, call `prepare_update()` on a fresh complete GET, preserve
    `desired_configuration_version` and review the body. `update()` does not
    add a guard. On conflict re-read and reapply intent, not just the version.
@@ -91,6 +91,43 @@ Run the [installed-wheel tests](docs/packaging.md) first. For any authorized
 provider validation use a separate test account, inventory resources before
 and after, and [clean up by verified ID](README.md#before-making-changes).
 
+## Replacing legacy routers
+
+V3 removes `cloudsigma.resource.VirtualRouters`, `cloudsigma.router_reads`
+(`VirtualRouterReads` and `VirtualRouterPolicyRead`) and these `resource`
+classes: `Lans`, `IpAliases`, `Upstream`, `PortForwards`, `AddressForwards`,
+`VrFwPolicies`, `VrFwFilters`, `Routes` and `VpnTunnels`. Old imports fail;
+there is no URL substitution, retry on 404 or automatic conversion of IDs,
+payloads or existing routers. This is an SDK decision, not a claim that every
+provider has withdrawn those endpoints. Independent `FirewallPolicy` and
+`BackupSchedulerReads` remain available.
+
+With your existing explicit connection settings in `options`:
+
+```python
+from cloudsigma.virtual_router import VirtualRouter
+
+routers = VirtualRouter(**options)
+page = routers.list_raw({'limit': 1})  # one /virtual_routers/ envelope with objects and meta
+```
+
+- Use `list()` for the object list (including empty or single-item results),
+  `list_detail_raw()` for a complete detail page and `get(router_uuid)` for
+  one modern router. Raw collection reads use the generic numeric decoder,
+  not the removed readers' `Decimal` policy. Do not log full configurations.
+- Review modern package and service capabilities. Use `create_definition()`
+  for a bare definition. LAN, DHCP, routing, firewall and forwarding settings
+  live in the desired configuration; use a fresh versioned full save or a
+  documented scoped action, not the old child CRUD bodies or feature toggles.
+  There is no general replacement for legacy key export or log actions.
+- For IPsec, use `list_tunnels(router_uuid)` to read `configuration.vpn.tunnels`
+  and `add_ipsec_tunnel`, `edit_ipsec_tunnel` or `remove_ipsec_tunnel` with
+  the router UUID and a modern action payload. These are not standalone tunnel
+  CRUD. Check [IPsec status](docs/virtual-router-vpn.md) after acceptance.
+
+See the [modern guides](README.md#virtual-routers) for versioned updates and
+scoped actions. Validate migration against an authorized test account first.
+
 ## Finding specialized readers
 
 The [method index](api_contract/operations.csv) uses paths relative to
@@ -98,8 +135,7 @@ The [method index](api_contract/operations.csv) uses paths relative to
 import Server`. Check the route and filters there before replacing older calls.
 
 - [Pricing and ledger](src/cloudsigma/account_reads.py), [snapshot](src/cloudsigma/snapshot_reads.py),
-  [backup scheduler](src/cloudsigma/scheduler_reads.py), [VMware](src/cloudsigma/vmware_read.py)
-  and [legacy router and firewall policy](src/cloudsigma/router_reads.py)
+  [backup scheduler](src/cloudsigma/scheduler_reads.py) and [VMware](src/cloudsigma/vmware_read.py)
   readers preserve complete HTTP 200 mappings and use `Decimal` for fractions.
   They are not drop-in aliases for the generic object-list methods.
 - The [SSH public key reader](src/cloudsigma/public_key_read.py) uses the

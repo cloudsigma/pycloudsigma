@@ -45,7 +45,7 @@ def main():
     }
     checks = []
 
-    def check(name, operation, allow_404=False):
+    def check(name, operation):
         result = {'name': name, 'status': 'failed'}
         try:
             operation()
@@ -53,8 +53,6 @@ def main():
             code = exc.status_code
             if type(code) is int and 100 <= code <= 599:
                 result['status_code'] = code
-                if allow_404 and isinstance(exc, errors.ClientError) and code == 404:
-                    result['status'] = 'skipped'
         except Exception:
             # Never serialize transport exceptions, which may contain credentials.
             pass
@@ -66,13 +64,13 @@ def main():
     check('locations.list', lambda: resource.Locations(**common).list({'limit': 1}))
     check('capabilities.list', lambda: resource.Capabilities(**common).list({'limit': 1}))
     check('usage.list', lambda: resource.Usage(**common).list({'limit': 1}))
-    check('virtualrouters.list', lambda: resource.VirtualRouters(**common).list({'limit': 1}))
-    check('virtual_routers.list', lambda: VirtualRouter(**common).list({'limit': 1}))
-    check(
-        'vpn_tunnels.list',
-        lambda: resource.VpnTunnels(**common).list({'limit': 1}),
-        allow_404=True,
-    )
+
+    def router_list():
+        routers = VirtualRouter(**common).list({'limit': 1})
+        if not isinstance(routers, list) or not all(isinstance(item, dict) for item in routers):
+            raise ValueError('invalid router collection')
+
+    check('virtual_routers.list', router_list)
 
     failed = [item for item in checks if item['status'] == 'failed']
     print(json.dumps({

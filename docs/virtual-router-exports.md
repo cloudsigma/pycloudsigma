@@ -1,7 +1,7 @@
 # Modern router reporting and private downloads
 
 Use `cloudsigma.virtual_router.VirtualRouter` with your configured HTTPS API
-endpoint and credentials. This does not change legacy `VirtualRouters`.
+endpoint and credentials.
 The [traffic reporting guide](https://docs.cloudsigma.com/en/latest/virtualrouters_traffic_reporting.html)
 describes retained records, not necessarily live capture or all forwarded traffic.
 

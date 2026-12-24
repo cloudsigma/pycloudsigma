@@ -21,13 +21,13 @@
     "assertions": []
   },
   "GET /api/2.0/virtualrouters/": {
-    "status": "generic-passthrough",
-    "symbols": ["cloudsigma.resource.VirtualRouters.list"],
+    "status": "retired",
+    "symbols": [],
     "assertions": []
   },
   "GET /api/2.0/tunnels/": {
-    "status": "provider-unavailable",
-    "symbols": ["cloudsigma.resource.VpnTunnels.list"],
+    "status": "retired",
+    "symbols": [],
     "assertions": [],
     "note": "Public method table mentions GET/list; no explicit collection GET declaration or response example. Authenticated Next QA collection read returned 404 on 2026-10-27.",
     "availability": {

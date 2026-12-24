@@ -386,13 +386,14 @@ def build_contract(documents, bindings):
     # machine-readable operation block because the deployed provider returns
     # 404 by design.  Keep that route in the maintained inventory when its
     # binding carries explicit availability evidence.  This is deliberately
-    # limited to provider-unavailable entries so a missing SDK mapping cannot
+    # limited to explicit availability evidence so a missing SDK mapping cannot
     # silently invent an operation.
     for key in sorted(set(bindings) - set(operations)):
         binding = bindings[key]
         if (not isinstance(binding, dict)
-                or binding.get("status") != "provider-unavailable"
-                or not isinstance(binding.get("availability"), dict)):
+                or binding.get("status") not in ("provider-unavailable", "retired")
+                or not isinstance(binding.get("availability"), dict)
+                or binding["availability"].get("disposition") != "provider-unavailable"):
             continue
         availability = binding["availability"]
         try:

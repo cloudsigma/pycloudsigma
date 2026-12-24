@@ -1,6 +1,6 @@
 import json,unittest
 from pathlib import Path
-from test_router_reads import Wire
+from test_shared_reads import Wire
 from cloudsigma.resource import Balance
 from cloudsigma import errors
 import requests
@@ -28,7 +28,7 @@ class Tests(unittest.TestCase):
   w.get=fail
   with self.assertRaises(requests.Timeout):o.get()
  def test_session_login_read(self):
-  from test_router_session import Wire as LoginWire
+  from test_shared_session import Wire as LoginWire
   w=LoginWire([])
   def get(url,**kw):w.calls.append(('GET',url,kw));return w.response({'balance':'0.000000000000000001','credit_limit':None,'currency':'EUR'})
   w.get=get;o=Balance(api_endpoint='https://next.cloudsigma.com/api/2.0/',username='synthetic',password='***',login_method='session',session=w);self.assertEqual(o.get()['balance'],'0.000000000000000001');self.assertEqual([x[0] for x in w.calls],['POST','GET']);self.assertEqual(w.calls[-1][1],'https://next.cloudsigma.com/api/2.0/balance/');self.assertEqual(w.headers['X-CSRFToken'],'synthetic')

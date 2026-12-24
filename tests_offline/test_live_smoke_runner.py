@@ -30,7 +30,7 @@ class LiveSmokeRunnerTests(TestCase):
         self.assertEqual(decoded['error_type'], 'ConfigurationError')
         self.assertNotIn('secret', output.getvalue())
 
-    def run_checks(self, failures, exit_code):
+    def run_checks(self, failures, exit_code, *, routers=()):
         runner = ci_run_live_smoke
         output = io.StringIO()
         client = mock.Mock(spec=['get'])
@@ -38,6 +38,8 @@ class LiveSmokeRunnerTests(TestCase):
         def get(path, **kwargs):
             if path in failures:
                 raise failures[path]
+            if path == '/virtual_routers/' and routers != ():
+                return routers
             return [{'private': 'sensitive-body'}]
 
         client.get.side_effect = get
@@ -50,47 +52,49 @@ class LiveSmokeRunnerTests(TestCase):
         self.assertNotIn('sensitive', output.getvalue())
         result = json.loads(output.getvalue())
         self.assertEqual(set(result), {'checks', 'passed', 'skipped', 'failed'})
-        self.assertEqual(len(result['checks']), 7)
+        self.assertEqual([item['name'] for item in result['checks']], [
+            'profile.get', 'locations.list', 'capabilities.list', 'usage.list',
+            'virtual_routers.list'])
+        self.assertEqual(result['skipped'], 0)
         for item in result['checks']:
             self.assertLessEqual(set(item), {'name', 'status', 'status_code'})
-        self.assertEqual(factory.call_count, 7)
+        self.assertEqual(factory.call_count, 5)
         for call in factory.call_args_list:
             self.assertEqual(call.kwargs['api_endpoint'], 'https://sensitive-endpoint.invalid/')
-        for path in ('/virtualrouters/', '/virtual_routers/'):
-            self.assertEqual(client.get.call_args_list.count(mock.call(
-                path, query_params={'limit': 1}, return_list=True, otp=None)), 1)
+        self.assertEqual(client.get.call_count, 5)
+        self.assertEqual(client.get.call_args_list.count(mock.call(
+            '/virtual_routers/', query_params={'limit': 1}, return_list=True, otp=None)), 1)
         return {item['name']: item for item in result['checks']}
 
-    def test_legacy_failure_not_masked_by_modern_success(self):
-        checks = self.run_checks({'/virtualrouters/': ci_run_live_smoke.errors.ClientError(
+    def test_independent_read_failure_still_blocks_lifecycle(self):
+        checks = self.run_checks({'/locations/': ci_run_live_smoke.errors.ClientError(
             'sensitive-error', 404, 'sensitive-request')}, 1)
-        self.assertEqual(checks['virtualrouters.list']['status'], 'failed')
-        self.assertEqual(checks['virtualrouters.list']['status_code'], 404)
+        self.assertEqual(checks['locations.list']['status_code'], 404)
         self.assertEqual(checks['virtual_routers.list']['status'], 'passed')
 
-    def test_modern_failure_not_masked_by_legacy_success(self):
-        checks = self.run_checks({'/virtual_routers/': ci_run_live_smoke.errors.ClientError(
-            'sensitive-error', 404)}, 1)
-        self.assertEqual(checks['virtualrouters.list']['status'], 'passed')
-        self.assertEqual(checks['virtual_routers.list']['status'], 'failed')
+    def test_modern_failure_is_fatal_without_fallback(self):
+        for code in (403, 404, 500):
+            checks = self.run_checks({'/virtual_routers/': ci_run_live_smoke.errors.ClientError(
+                'sensitive-error', code)}, 1)
+            self.assertEqual(checks['virtual_routers.list']['status'], 'failed')
+            self.assertEqual(checks['virtual_routers.list']['status_code'], code)
 
-    def test_only_tunnel_client_404_is_optional(self):
-        checks = self.run_checks({'/tunnels/': ci_run_live_smoke.errors.ClientError(
-            'sensitive-error', 404)}, 0)
-        self.assertEqual(checks['vpn_tunnels.list']['status'], 'skipped')
+    def test_empty_collection_is_valid(self):
+        checks = self.run_checks({}, 0, routers=[])
+        self.assertEqual(checks['virtual_routers.list']['status'], 'passed')
 
-    def test_tunnel_forbidden_is_fatal(self):
-        checks = self.run_checks({'/tunnels/': ci_run_live_smoke.errors.ClientError(
-            'sensitive-error', 403)}, 1)
-        self.assertEqual(checks['vpn_tunnels.list']['status'], 'failed')
+    def test_invalid_decoded_collection_is_fatal(self):
+        for value in (None, {}, {'objects': []}, [None], ['sensitive']):
+            checks = self.run_checks({}, 1, routers=value)
+            self.assertEqual(checks['virtual_routers.list']['status'], 'failed')
 
     def test_transport_failure_and_invalid_http_metadata_are_sanitized(self):
         checks = self.run_checks({
-            '/virtualrouters/': RuntimeError('sensitive-transport'),
+            '/locations/': RuntimeError('sensitive-transport'),
             '/virtual_routers/': ci_run_live_smoke.errors.ClientError(
                 'sensitive-error', 'sensitive-status'),
         }, 1)
-        for name in ('virtualrouters.list', 'virtual_routers.list'):
+        for name in ('locations.list', 'virtual_routers.list'):
             self.assertEqual(checks[name], {'name': name, 'status': 'failed'})
 
 

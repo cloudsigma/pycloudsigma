@@ -48,7 +48,7 @@ jobs:
           name: smoke-${{ github.run_id }}
           path: outputs/smoke.json
           if-no-files-found: error
-      - name: Probe tunnel route availability
+      - name: Probe required read routes
         id: probe
         env:
           CLOUDSIGMA_QA_USERNAME: ${{ secrets.CLOUDSIGMA_QA_USERNAME }}
@@ -57,14 +57,14 @@ jobs:
         run: |
           mkdir -p outputs
           set -o pipefail
-          python -I -B ci/run_tunnel_probe.py | tee outputs/tunnel-probe.json
-          test -s outputs/tunnel-probe.json
-      - name: Upload sanitized tunnel probe evidence
+          python -I -B ci/run_route_probe.py | tee outputs/route-probe.json
+          test -s outputs/route-probe.json
+      - name: Upload sanitized route probe evidence
         if: always() && (steps.probe.outcome == 'success' || steps.probe.outcome == 'failure')
         uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808
         with:
-          name: tunnel-probe-${{ github.run_id }}
-          path: outputs/tunnel-probe.json
+          name: route-probe-${{ github.run_id }}
+          path: outputs/route-probe.json
           if-no-files-found: error
 
   owned-resource-lifecycle:

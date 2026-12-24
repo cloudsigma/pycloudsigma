@@ -1,7 +1,7 @@
 import json, unittest
 from pathlib import Path
 from decimal import Decimal
-from test_router_reads import Wire
+from test_shared_reads import Wire
 from cloudsigma.snapshot_reads import SnapshotReads
 from cloudsigma import errors
 import requests
@@ -38,6 +38,6 @@ class Tests(unittest.TestCase):
    with self.assertRaises(ValueError):o.get(identifier)
    self.assertEqual(w.calls,[])
  def test_serial_session(self):
-  from test_router_session import Wire as LoginWire
+  from test_shared_session import Wire as LoginWire
   for method,path in [('list','snapshots/'),('list_detail','snapshots/detail/'),('get','snapshots/synthetic-id/')]:
    w=LoginWire([]);o=SnapshotReads(api_endpoint='https://next.cloudsigma.com/api/2.0/',username='synthetic',password='synthetic',login_method='session',session=w);self.assertEqual(self.call(o,method),{'uuid':'synthetic'});self.assertEqual([x[0] for x in w.calls],['POST','GET']);self.assertEqual(w.calls[-1][1],'https://next.cloudsigma.com/api/2.0/'+path);self.assertEqual(w.headers['X-CSRFToken'],'synthetic')
