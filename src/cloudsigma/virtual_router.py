@@ -24,6 +24,13 @@ class VirtualRouter(ResourceBase):
 
     resource_name = 'virtual_routers'
 
+    def create_definition(self, data, query_params=None, *, otp=None):
+        """Create a router from the documented bare configuration body."""
+        if not isinstance(data, dict):
+            raise TypeError('router definition must be a mapping')
+        return self.c.post(self._get_url(), data, return_list=False,
+                           query_params=query_params or {}, otp=otp)
+
     @staticmethod
     def _tunnels_from_router(router):
         """Validate and return ``configuration.vpn.tunnels`` from a GET.
