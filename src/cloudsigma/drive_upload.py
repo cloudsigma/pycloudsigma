@@ -47,7 +47,7 @@ class _Body:
         return data
 
 
-def _image_size(source):
+def _probe_size(source):
     try:
         if source.read(0) != b'':
             raise ValueError
@@ -61,8 +61,9 @@ def _image_size(source):
                 and source.tell() == start):
             return end - start
     except Exception:
-        pass
-    raise ValueError('expected a nonempty seekable binary image')
+        # Arbitrary file objects may disclose paths in their exceptions.
+        return None
+    return None
 
 
 class DriveUpload:
@@ -89,7 +90,9 @@ class DriveUpload:
         if type(timeout) not in (int, float) or not 0 < timeout <= 3600:
             raise ValueError('invalid upload timeout')
         deadline = time.monotonic() + timeout
-        size = _image_size(source)
+        size = _probe_size(source)
+        if size is None:
+            raise ValueError('expected a nonempty seekable binary image')
         body = _Body(source, size, deadline)
         headers = {'Content-Type': 'application/octet-stream', 'Accept-Encoding': 'identity',
                    'Content-Length': str(size)}
