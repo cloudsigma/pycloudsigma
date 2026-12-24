@@ -74,17 +74,17 @@ def identity(actor):
     return number(actor['id']), login, actor['type']
 
 
-def workflow(file, name):
-    data = github('/actions/workflows/' + file)
+def workflow(file, name, *, read=None):
+    data = (read or github)('/actions/workflows/' + file)
     require(data['path'] == '.github/workflows/' + file and data['state'] == 'active' and data['name'] == name)
     return number(data['id'])
 
 
-def recipe(revision):
+def recipe(revision, *, read=None):
     # Compare blob identities only, never download candidate files. A PR cannot
     # silently redefine next-read-v1, the driver or the job under the same name.
     paths = {'.github/workflows/' + CANDIDATE, 'ci/next_candidate.py', 'ci/next_contract.py'}
-    result = github(f'/git/trees/{revision}?recursive=1')
+    result = (read or github)(f'/git/trees/{revision}?recursive=1')
     require(result['truncated'] is False)
     entries = {entry['path']: sha(entry['sha']) for entry in result['tree']
                if entry['path'] in paths and entry['type'] == 'blob' and entry['mode'] == '100644'}
@@ -100,7 +100,7 @@ def run_identity(run):
             identity(run['actor']), identity(run['triggering_actor']))
 
 
-def live_history(live_id):
+def live_history(live_id, *, read=None):
     # Reruns keep the original creation date in the list. Cover GitHub's
     # 30-day rerun and 35-day execution limits, plus a day of margin. Filter
     # by creation, not head_sha (workflow_run runs on the default branch).
@@ -110,7 +110,7 @@ def live_history(live_id):
     runs = []
     total = None
     for page in range(1, 11):
-        data = github(f'{path}&page={page}')
+        data = (read or github)(f'{path}&page={page}')
         count = number(data['total_count'])
         if page == 1:
             total = count
