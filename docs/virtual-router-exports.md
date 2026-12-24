@@ -21,6 +21,10 @@ page = routers.traffic_events(router_id, after=0, limit=200, source="tls")
 pages: `source` (`appid`, `domain`, `connection`, `tls`), `application`,
 `action` (`blocked`, `allowed`, `observed`, `unknown`). `limit` is 1–1,000.
 
+JSON, CSV and NDJSON reject `next_cursor < after` even on the last page.
+Keep your previous checkpoint on error. An empty terminal page may return the
+same cursor; `has_more=true` always requires an advance.
+
 To **change** collection or retention, review the latest settings first.
 Pass the returned revision explicitly. A 409 `TRAFFIC_RETENTION_CONFLICT`
 raises `ClientError`; re-read and review instead of blindly resubmitting.

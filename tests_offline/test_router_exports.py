@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import requests
 
-from cloudsigma.errors import ApiClientError, ClientError
+from cloudsigma.errors import ApiClientError, AuthError, ClientError
 from cloudsigma.virtual_router import VirtualRouter
 
 ROOT = 'https://fixture.invalid/api/2.0/'
@@ -96,6 +96,38 @@ class WireTests(unittest.TestCase):
         self.reply(b'{"next_cursor":42,"has_more":false,"objects":[]}')
         self.assertFalse(self.router.traffic_events('router-1', after=page['next_cursor'])['has_more'])
         self.wire('GET', REPORT + 'events/', after=42, limit=200, format='json')
+
+    def test_terminal_json_cursor_cannot_roll_back(self):
+        self.reply(b'{"next_cursor":2,"has_more":false,"objects":[]}')
+        with self.assertRaises(ApiClientError):
+            self.router.traffic_events('router-1', after=10)
+        self.send.assert_called_once()
+
+    def test_terminal_export_cursors_cannot_roll_back(self):
+        for fmt, mime, body in [('csv', 'text/csv', b'id,application\r\n'),
+                                ('ndjson', 'application/x-ndjson', b'')]:
+            with self.subTest(format=fmt):
+                headers = {**CURSORS, 'X-Has-More': 'false', 'X-Cursor-Gap': 'false',
+                           'X-Source-Gaps': '0', 'X-Next-Cursor': '2'}
+                response = self.reply(body, mime, **headers)
+                with self.assertRaises(ApiClientError):
+                    self.export(fmt, after=10)
+                response.close.assert_called_once()
+                self.reply(body, mime, **headers)
+                page = self.export(fmt, after=2)
+                self.assertEqual((page.next_cursor, page.has_more, page.data), (2, False, body))
+
+    def test_openvpn_401_keeps_only_safe_diagnostics(self):
+        self.reply(b'echo synthetic-only', status=401, **{'X-Request-ID': 'router-401'})
+        with self.assertRaises(AuthError) as caught:
+            self.router.add_openvpn_user('router-1', 'alice', password='synthetic-only')
+        error = caught.exception
+        self.assertEqual(error.args, ('OpenVPN user request failed', 401, ''))
+        self.assertEqual(error.response_request_id, 'router-401')
+        self.assertFalse(hasattr(error, 'response_body'))
+        self.assertIsNone(error.__context__)
+        self.assertNotIn('synthetic-only', repr(vars(error)))
+        self.send.assert_called_once()
 
     def test_json_invalid_pagination(self):
         for body in (b'{}', b'{"next_cursor":1,"has_more":true}', b'{"next_cursor":3,"has_more":"0"}'):

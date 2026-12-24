@@ -63,7 +63,9 @@ as supplied; it does not invent a schema or merge with existing state.
   `vr.remove_openvpn_user(rid, 'alice')` needs no password. Never log raw
   requests, responses, tracebacks with locals, or the client's last response.
   The add method suppresses provider error text that could echo the secret;
-  SDK errors retain their type, HTTP status and request ID.
+  SDK errors retain their type, HTTP status and safe request ID. For 401 read
+  `AuthError.response_request_id` (not `request_id`); missing, nonprintable or
+  password-containing IDs become `None`. The error omits the response body.
 
 ## Read-only diagnostics
 

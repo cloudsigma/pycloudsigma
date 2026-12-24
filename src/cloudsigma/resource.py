@@ -125,6 +125,8 @@ class ResourceBase(object):
                     or meta['total_count'] < 0 or len(items) > limit):
                 raise errors.ApiClientError('invalid collection pagination metadata')
             total = meta['total_count']
+            if items and offset + len(items) > total:
+                raise errors.ApiClientError('collection page exceeds total_count')
             if not items and offset < total:
                 raise errors.ApiClientError('collection pagination made no progress')
             # Detect ignored offsets even when the server echoes the requested offset.
@@ -743,8 +745,8 @@ class Accounts(ResourceBase):
                 query_params={'do': 'check_login_with_return_uuid'}, preserve_envelope=True)
         except errors.ApiClientError as exc:
             # Do not surface echoed user credentials in a service error message.
-            raise type(exc)('service login check failed', status_code=exc.status_code,
-                            request_id=exc.request_id) from None
+            error = exc._redacted('service login check failed', password)
+        raise error from None
 
     def authenticate_asynchronous(self):
         # data empty see TUR-1346

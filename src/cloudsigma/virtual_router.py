@@ -166,7 +166,8 @@ class VirtualRouter(ResourceBase):
             }, otp=otp)
         except ApiClientError as exc:
             # A provider validation error might echo the submitted password.
-            raise type(exc)('OpenVPN user request failed', exc.status_code, exc.request_id) from None
+            error = exc._redacted('OpenVPN user request failed', password)
+        raise error from None
 
     def remove_openvpn_user(self, virtual_router_uuid, username, *, otp=None):
         """Remove one managed OpenVPN user."""
@@ -224,8 +225,8 @@ class VirtualRouter(ResourceBase):
         page = self.c.get_raw(self._router_url(virtual_router_uuid) + 'traffic-reporting/events/',
                               query_params=params, otp=otp)
         if (not isinstance(page, dict) or type(page.get('has_more')) is not bool
-                or type(page.get('next_cursor')) is not int or page['next_cursor'] < 0
-                or (page['has_more'] and page['next_cursor'] <= after)):
+                or type(page.get('next_cursor')) is not int or page['next_cursor'] < after
+                or (page['has_more'] and page['next_cursor'] == after)):
             raise ApiClientError('invalid traffic event cursor')
         return page
 
