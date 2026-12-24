@@ -82,7 +82,9 @@ class FieldContractTests(unittest.TestCase):
             url = urlsplit(request.url)
             expected = BASE.rstrip('/') + path.format(id=reply.identifier)
             self.assertEqual(url._replace(query='').geturl(), expected)
-            self.assertCountEqual(parse_qsl(url.query, keep_blank_values=True, strict_parsing=True),
+            pairs = [] if url.query == '' else parse_qsl(
+                url.query, keep_blank_values=True, strict_parsing=True)
+            self.assertCountEqual(pairs,
                                   [(k, str(v)) for k, v in (reply.query or {}).items()])
             if reply.body is None:
                 self.assertIsNone(request.body)

@@ -7,7 +7,7 @@ import json
 import logging
 from pathlib import Path
 import unittest
-from unittest import mock
+import unittest.mock as mock
 
 import requests
 from cloudsigma import resource
