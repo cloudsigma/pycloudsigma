@@ -11,6 +11,30 @@ waits for `unmounted`, renames it and removes it. Storage may incur small QA
 account charges until deletion completes. Neither scenario attaches resources,
 starts a VM or purchases a subscription.
 
+## Testing a stopped server definition
+
+To check a server definition without booting a VM, use a dedicated QA account
+and coordinate exclusive access first. The following checks were verified
+separately on NEXT. **Server and snapshot tests are not CI scenarios.**
+
+- **Server:** the mapping passed to `Server.create()` contained a unique
+  `name`, `cpu=1000` (MHz), `smp=1`, `mem=536870912` (512 MiB), `drives=[]`,
+  `nics=[]` and the required `vnc_password`. Generate a fresh random password and
+  keep it in memory only. Do not log requests or responses. Verify
+  `status="stopped"`, `runtime=null` and both empty lists on readback. For a
+  rename, send the full definition with only the name changed, including the
+  same password. Never start the server, attach storage or add networking.
+- **Storage:** test a local snapshot only on a new, empty, unmounted 1 GiB
+  disk. Verify the snapshot's parent before renaming or deleting it. Confirm
+  the snapshot is gone before rechecking and deleting the detached disk.
+  Do not attach this disk to the server.
+
+Apply the [ownership and cleanup rules](#ownership-and-cleanup) even after a
+failed check. Before each edit or deletion, recheck the owner, acknowledged
+UUID, expected name and isolation. Stop for manual review if any differ or
+a write is ambiguous. Delete only the verified object, never recursively.
+Confirm each deletion with HTTP 404 from both the SDK and a direct GET by UUID.
+
 ## Configuration
 
 Use the existing GitHub Actions secrets `CLOUDSIGMA_QA_USERNAME` and
