@@ -65,6 +65,30 @@ class ReadinessTests(unittest.TestCase):
         self.assertEqual(wait_until(lambda: "done", lambda x: x == "done",
                                     terminal=lambda x: True), "done")
 
+    def test_late_reply_is_evaluated_without_another_read(self):
+        for status in ("running", "stopped", "starting"):
+            with self.subTest(status=status):
+                timer = FakeTime()
+
+                def fetch():
+                    timer.now += 3
+                    return {"status": status}
+
+                def poll():
+                    return wait_until(fetch, lambda obj: obj["status"] == "running",
+                                      terminal=lambda obj: obj["status"] == "stopped",
+                                      timeout=2, clock=timer.clock, sleep=timer.sleep)
+
+                if status == "running":
+                    self.assertEqual(poll(), {"status": status})
+                else:
+                    error = TerminalStateError if status == "stopped" else ReadinessTimeout
+                    with self.assertRaises(error) as caught:
+                        poll()
+                    self.assertEqual(caught.exception.attempts, 1)
+                self.assertEqual(timer.now, 3)
+                self.assertEqual(timer.sleeps, [])
+
     def test_invalid_bounds(self):
         for kwargs in ({"timeout": 0}, {"timeout": float("nan")},
                        {"interval": -1}, {"interval": True},

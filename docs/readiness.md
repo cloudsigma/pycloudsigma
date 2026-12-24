@@ -2,9 +2,13 @@
 
 `cloudsigma.readiness.wait_until` repeatedly invokes a caller-provided fetcher
 and returns the first observation accepted by a predicate. It has a monotonic
-overall deadline and a separate hard attempt cap. Configure each SDK resource's
-connect/read timeout independently: the overall deadline cannot interrupt an
-already-running HTTP request. Fetcher, SDK, and predicate errors propagate as-is;
+deadline for starting subsequent reads and a separate hard attempt cap. The first
+read is immediate. **Ready is checked first**, even if the terminal predicate
+would also match. A read that returns after the deadline can still succeed or
+raise `TerminalStateError`; if neither predicate matches, it times out without
+another read or sleep. The helper cannot interrupt a running request. Configure
+connect and read timeouts independently; the latter limits inactivity, not
+wall-clock duration. Fetcher, SDK, and predicate errors propagate as-is;
 404, permission failures, malformed payloads, and transport failures are not
 silently treated as “not ready.” No write is performed or replayed.
 
@@ -25,7 +29,6 @@ server = Server(timeout=(3, 8))
 server_state = wait_until(
     lambda: server.get(server_uuid),
     ready=lambda obj: obj.get("status") == "running",
-    terminal=lambda obj: obj.get("status") == "failed",
     timeout=90, interval=2, max_attempts=50,
 )
 
@@ -39,7 +42,8 @@ empty_drive = wait_until(
 
 The examples are usage templates, not credentials or executable network-free
 programs; the SDK instances require a configured API. Runnable offline examples
-are in `examples/readiness_offline.py`.
+are in [the typed examples](../examples/readiness_offline.py). After installing
+the checkout’s wheel, run `python -I -B examples/readiness_offline.py`.
 
 ## Start/stop and safe reconciliation
 

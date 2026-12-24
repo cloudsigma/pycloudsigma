@@ -50,7 +50,9 @@ def wait_until(
 ) -> T:
     """Poll a read-only fetcher until ``ready`` or a strict bound is reached.
 
-    ``timeout`` bounds elapsed polling time (not an individual HTTP request).
+    The first read starts immediately; ``timeout`` bounds starting further reads.
+    Even for a late reply, ``ready`` wins over ``terminal`` and a match
+    takes precedence over the deadline.
     Configure the fetcher's connect/read timeout independently. ``max_attempts``
     also bounds calls, including when a test clock or scheduler does not advance.
     Fetcher and predicate exceptions propagate unchanged; writes are never retried
