@@ -1,7 +1,8 @@
 from .resource import Drive, ResourceBase
 import os
+import math
+import random
 import requests
-from logging import getLogger
 import time
 import threading
 import queue
@@ -12,10 +13,89 @@ from future import standard_library
 standard_library.install_aliases()
 
 
-LOG = getLogger(__name__)
+class UploadError(Exception):
+    """Upload failed, was cancelled, or exceeded its operation budget."""
 
 
-class Upload(ResourceBase):
+class _UploadWorkers:
+    """Finite worker pool shared by the two distinct upload protocols."""
+
+    def _configure_workers(self, cancel_event, deadline):
+        if any(not isinstance(n, int) or n < 1 for n in (self.n_threads, self.chunk_size)):
+            raise ValueError('n_threads and chunk_size must be positive integers')
+        if deadline is not None and not math.isfinite(deadline):
+            raise ValueError('deadline must be finite')
+        self.deadline = deadline
+        self.cancel_event = cancel_event if cancel_event is not None else threading.Event()
+        self._stop = threading.Event()
+        self._worker_error = None
+        self._error_lock = threading.Lock()
+        self._workers = []
+
+    def _remaining(self, seconds):
+        if self.cancel_event.is_set() or self._stop.is_set():
+            raise UploadError('Upload cancelled')
+        if self.deadline is not None:
+            seconds = min(seconds, self.deadline - time.monotonic())
+            if seconds <= 0:
+                raise UploadError('Upload deadline exceeded')
+        return seconds
+
+    def _begin_upload(self):
+        self._stop.clear()
+        self._remaining(1)
+        self._worker_error = None
+        self.queue = queue.Queue()
+        self.uploaded_size = 0
+        self._workers = []
+
+    def _run_workers(self, interval):
+        self.enqueue_chunks()
+        try:
+            for _ in range(self.n_threads):
+                if self._stop.is_set():
+                    break
+                worker = threading.Thread(target=self.upload_enqueued, daemon=True)
+                worker.start()
+                self._workers.append(worker)
+            next_report = time.monotonic()
+            while not self._stop.is_set() and any(w.is_alive() for w in self._workers):
+                if time.monotonic() >= next_report:
+                    self.report_progress()
+                    next_report = time.monotonic() + interval
+                self._stop.wait(min(0.1, interval))
+                if self.cancel_event.is_set():
+                    break
+        finally:
+            self._stop.set()
+            for worker in self._workers:
+                worker.join()
+            self._stop.clear()
+        if self._worker_error is not None:
+            raise self._worker_error
+        if self.cancel_event.is_set():
+            raise UploadError('Upload cancelled')
+        self.report_progress()
+
+    def upload_enqueued(self):
+        while not self._stop.is_set():
+            try:
+                chunk = self.queue.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                self._remaining(1)
+                self._process_chunk(*chunk)
+            except Exception as exc:
+                with self._error_lock:
+                    if self._worker_error is None:
+                        self._worker_error = exc
+                self._stop.set()
+            finally:
+                self.queue.task_done()
+
+
+class Upload(_UploadWorkers, ResourceBase):
     resource_name = 'initupload'
 
     def __init__(
@@ -28,7 +108,12 @@ class Upload(ResourceBase):
             drive_media='disk',
             progress_callback=None,
             progress_report_interval=1,
-            generic_client_kwargs=None
+            generic_client_kwargs=None,
+            request_timeout=30,
+            max_attempts=3,
+            retry_delay=0.25,
+            deadline=None,
+            cancel_event=None
     ):
         """
         A python implementation of the resummable.js protocol.
@@ -77,7 +162,17 @@ class Upload(ResourceBase):
         self.progress_lock = threading.RLock()
         self.uploaded_size = 0
         self.progress_callback = progress_callback
+        if not math.isfinite(progress_report_interval) or progress_report_interval <= 0:
+            raise ValueError('progress_report_interval must be positive and finite')
         self.progress_report_interval = progress_report_interval
+        if (not math.isfinite(request_timeout) or request_timeout <= 0
+                or not isinstance(max_attempts, int) or max_attempts < 1
+                or not math.isfinite(retry_delay) or retry_delay < 0):
+            raise ValueError('request_timeout and max_attempts must be positive; retry_delay cannot be negative')
+        self.request_timeout = request_timeout
+        self.max_attempts = max_attempts
+        self.retry_delay = retry_delay
+        self._configure_workers(cancel_event, deadline)
 
     @property
     def remote_size(self):
@@ -90,10 +185,12 @@ class Upload(ResourceBase):
         return self._drive_size
 
     def upload(self):
+        self._begin_upload()
         if not self.drive_uuid:
             drive = self.create(self.create_data)
             self.drive_uuid = drive['uuid']
 
+        self._remaining(1)
         if self.remote_size != self.file_size:
             raise ValueError(
                 'File {} has different size from remote drive {}:'
@@ -105,21 +202,7 @@ class Upload(ResourceBase):
                 )
             )
 
-        self.enqueue_chunks()
-
-        watcher_t = threading.Thread(target=self.queue.join)
-        watcher_t.setDaemon(True)
-        watcher_t.start()
-
-        self.start_threads()
-
-        LOG.debug('waiting for queue to finish')
-        while watcher_t.is_alive():
-            self.report_progress()
-            time.sleep(self.progress_report_interval)
-        self.report_progress()
-
-        LOG.debug('queue to finished')
+        self._run_workers(self.progress_report_interval)
 
     def retry(self):
         self.uploaded_size = 0
@@ -152,99 +235,61 @@ class Upload(ResourceBase):
 
     def enqueue_chunks(self):
         for chunk_number, chunk_offset, real_chunk_size in self.file_chunks():
+            self._remaining(1)
             self.queue.put((chunk_number, chunk_offset, real_chunk_size))
 
-    def start_threads(self):
-        for _ in range(self.n_threads):
-            download_thread = threading.Thread(target=self.upload_enqueued)
-            download_thread.setDaemon(True)
-            download_thread.start()
-
-    def upload_enqueued(self):
-        while not self.finished:
-            chunk_number, chunk_offset, real_chunk_size = self.queue.get()
-            try:
-                LOG.debug(
-                    'Uploading chunk {}:{}:{}'.format(
-                        chunk_number,
-                        chunk_offset,
-                        real_chunk_size
-                    )
-                )
-                self.upload_chunk(chunk_number, chunk_offset, real_chunk_size)
-                self.update_progress(real_chunk_size)
-            except Exception:
-                LOG.exception(
-                    'Error ocurred for chunk {}'.format(chunk_number))
-                self.queue.put((chunk_number, chunk_offset, real_chunk_size))
-            finally:
-                # Always call task_done even on fail because in order to finish
-                # the number of put calls should be equal to task_done calls
-                self.queue.task_done()
+    def _process_chunk(self, number, offset, size):
+        self.upload_chunk(number, offset, size)
+        self.update_progress(size)
 
     def upload_chunk(self, chunk_number, chunk_offset, real_chunk_size):
-        upload_url = self.c._get_full_url(
-            '/{}/{}/upload/'.format('drives', self.drive_uuid)
-        )
-        with open(self.image_path, mode='rb') as f:
-            f.seek(chunk_offset)
-            file_data = f.read(real_chunk_size)
-            # do str() on numbers because requests multipart encoding
-            # assumes integers are file descriptors
-            resumable_js_data = {
-                'resumableChunkNumber': str(chunk_number),
-                'resumableChunkSize': str(self.chunk_size),
-                'resumableTotalSize': str(self.file_size),
-                'resumableIdentifier': os.path.split(self.image_path)[1],
-                'resumableFilename': os.path.split(self.image_path)[1],
-            }
-
-            kwargs = {
-                'auth': (self.c.username, self.c.password),
-                'headers': {
-                    'user-agent': 'CloudSigma turlo client',
-                }
-            }
-
-            res = requests.get(upload_url, params=resumable_js_data, **kwargs)
-
-            if 199 < res.status_code < 300:
-                LOG.debug(
-                    'Chunk {}:{}:{} already uploaded'.format(
-                        chunk_number,
-                        chunk_offset,
-                        real_chunk_size
-                    )
-                )
+        url = self.c._get_full_url('/drives/{}/upload/'.format(self.drive_uuid))
+        name = os.path.basename(self.image_path)
+        fields = {
+            'resumableChunkNumber': str(chunk_number),
+            'resumableChunkSize': str(self.chunk_size),
+            'resumableTotalSize': str(self.file_size),
+            'resumableIdentifier': name,
+            'resumableFilename': name,
+        }
+        kwargs = dict(auth=(self.c.username, self.c.password),
+                      headers={'user-agent': 'CloudSigma turlo client'},
+                      allow_redirects=False)
+        sent = False
+        for attempt in range(1, self.max_attempts + 1):
+            try:
+                probe = requests.get(url, params=fields,
+                                     timeout=self._remaining(self.request_timeout), **kwargs)
+                if 200 <= probe.status_code < 300:
+                    return
+                if probe.status_code != 404:
+                    raise UploadError('Chunk probe failed with status {}'.format(probe.status_code))
+                if sent:
+                    # A missing probe does not guarantee the earlier POST is not in flight.
+                    raise UploadError('Chunk {} delivery uncertain; resume explicitly'.format(chunk_number))
+                with open(self.image_path, 'rb') as image:
+                    image.seek(chunk_offset)
+                    data = image.read(real_chunk_size)
+                if len(data) != real_chunk_size:
+                    raise UploadError('Image truncated during upload')
+                sent = True
+                response = requests.post(url, files=list(fields.items()) + [('file', data)],
+                                         timeout=self._remaining(self.request_timeout), **kwargs)
+                if not 200 <= response.status_code < 300:
+                    raise UploadError('Wrong status {} returned for request {}:{}:{}'.format(
+                        response.status_code, chunk_number, chunk_offset, real_chunk_size))
                 return
-
-            resumable_js_data_multipart = list(resumable_js_data.items()) \
-                + [('file', file_data)]
-
-            res = requests.post(
-                upload_url,
-                files=resumable_js_data_multipart,
-                **kwargs
-            )
-            if 199 < res.status_code < 300:
-                LOG.debug(
-                    'Chunk {}:{}:{} finished uploading'.format(
-                        chunk_number,
-                        chunk_offset,
-                        real_chunk_size
-                    )
-                )
-                return
-            else:
-                raise Exception(
-                    'Wrong status {} returned for request {}:{}:{}. Response '
-                    'body is:\n{}'.format(
-                        res.status_code,
-                        chunk_number,
-                        chunk_offset,
-                        real_chunk_size, res.text
-                    )
-                )
+            except (requests.Timeout, requests.ConnectionError):
+                if attempt == self.max_attempts:
+                    raise UploadError('Chunk {} failed after {} attempts; delivery uncertain'.format(
+                        chunk_number, attempt)) from None
+                delay = random.uniform(0, self.retry_delay * attempt)
+                until = time.monotonic() + delay
+                while delay > 0:
+                    self._stop.wait(self._remaining(min(0.1, delay)))
+                    delay = until - time.monotonic()
+            except requests.RequestException:
+                raise UploadError('Chunk {} request failed'.format(chunk_number)) from None
 
     def update_progress(self, uploaded_size):
         self.progress_lock.acquire()
