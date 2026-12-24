@@ -3,6 +3,7 @@ from . import errors
 from .conf import config
 from websocket import create_connection
 from past.utils import old_div
+import re
 import simplejson
 import requests
 import copy
@@ -127,7 +128,7 @@ class GenericClient(object):
         # The public login contract specifies HTTP 200 with an empty body.
         # Keep ordinary JSON decoding and all other status handling unchanged.
         if not (res.status_code == 200 and res.content == b''):
-            self._process_response(res)
+            self._decode_response(res, allow_empty_accepted=False)
         csrf_token = res.cookies['csrftoken']
         self._session.headers.update(
             {
@@ -224,12 +225,21 @@ class GenericClient(object):
         return self._decode_response(resp, return_list)
 
     def _decode_response(self, resp, return_list=False, preserve_envelope=False,
-                         *, decimal_prices=False):
+                         *, decimal_prices=False, allow_empty_accepted=True):
         resp_data = None
         request_id = resp.headers.get('X-REQUEST-ID', None)
+        if resp.status_code == 204 or (allow_empty_accepted and resp.status_code == 202
+                                       and resp.content == b''):
+            return None
         if resp.status_code in (200, 201, 202):
             options = {'parse_float': Decimal} if decimal_prices else {}
-            resp_data = copy.deepcopy(resp.json(**options))
+            try:
+                resp_data = copy.deepcopy(resp.json(**options))
+            except ValueError as exc:
+                # Preserve the decoder exception and traceback for existing callers.
+                exc.status_code = resp.status_code
+                exc.request_id = request_id
+                raise
             if not preserve_envelope and 'objects' in resp_data:
                 resp_data = resp_data['objects']
                 if len(resp_data) == 1 and not return_list:
@@ -343,6 +353,27 @@ class GenericClient(object):
             time.sleep(wait)
         raise requests.Timeout('GET retry attempts exhausted without response')
 
+    def options(self, url, query_params=None):
+        """Discover methods via Allow or the documented comma-separated body."""
+        kwargs = self._get_req_args(query_params=query_params)
+        self.resp = self.http.options(self._get_full_url(url), **kwargs)
+        response = self.resp
+        if response.status_code not in (200, 204):
+            if response.status_code >= 300:
+                self._process_response(response)
+            raise errors.ApiClientError('unexpected OPTIONS status', response.status_code,
+                                        response.headers.get('X-Request-ID'))
+        methods = response.headers.get('Allow')
+        if methods is None:
+            methods = response.text
+        if not methods.strip():
+            return ()
+        tokens = tuple(token.strip() for token in methods.split(','))
+        if not all(re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", token) for token in tokens):
+            raise errors.ApiClientError('invalid OPTIONS methods', response.status_code,
+                                        response.headers.get('X-Request-ID'))
+        return tokens
+
     def get(self, url, query_params=None, return_list=False, otp=None):
         kwargs = self._get_req_args(query_params=query_params, otp=otp)
         self.resp = self._read_get(url, kwargs)
@@ -384,7 +415,7 @@ class GenericClient(object):
         return self._decode_response(self.resp, preserve_envelope=True,
                                      decimal_prices=True)
 
-    def post_empty_ack(self, url, data, query_params=None):
+    def post_empty_ack(self, url, data, query_params=None, *, preserve_envelope=False):
         """POST an action documenting HTTP 200 with an exactly empty body.
 
         Other responses retain the ordinary response decoder and error policy.
@@ -395,7 +426,8 @@ class GenericClient(object):
             self._get_full_url(url), data=simplejson.dumps(data), **kwargs)
         if self.resp.status_code == 200 and self.resp.content == b'':
             return None
-        return self._process_response(self.resp)
+        return self._decode_response(self.resp, preserve_envelope=preserve_envelope,
+                                     allow_empty_accepted=False)
 
     def delete(self, url, query_params=None, data=None, otp=None):
         kwargs = self._get_req_args(query_params=query_params, otp=otp)
