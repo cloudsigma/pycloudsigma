@@ -14,17 +14,22 @@ if __name__ == '__main__':
 
 import requests
 import cloudsigma
-from cloudsigma import errors, resource
-from cloudsigma.virtual_router import VirtualRouter
+import cloudsigma.errors
+import cloudsigma.resource
+import cloudsigma.virtual_router
 
 if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ci.next_contract import HOST, PREFIX, ROUTES, VERSION, valid
 
 BASE = 'https://' + HOST + PREFIX
-CLIENTS = {'profile': resource.Profile, 'virtual_routers': VirtualRouter,
-           'capabilities': resource.Capabilities, 'locations': resource.Locations,
-           'usage': resource.Usage}
+CLIENTS = {
+    'profile': cloudsigma.resource.Profile,
+    'virtual_routers': cloudsigma.virtual_router.VirtualRouter,
+    'capabilities': cloudsigma.resource.Capabilities,
+    'locations': cloudsigma.resource.Locations,
+    'usage': cloudsigma.resource.Usage,
+}
 
 
 class Synthetic(requests.adapters.BaseAdapter):
@@ -63,7 +68,7 @@ def exercise(route, body, status=200, error=None):
                                 retry_attempts=1, timeout=12)
         try:
             result = client.get() if route == 'profile' else client.list({'limit': 1})
-        except errors.ApiClientError as exc:
+        except cloudsigma.errors.ApiClientError as exc:
             if (type(exc) is not error or exc.status_code != status
                     or getattr(exc, 'response_request_id', exc.request_id) != 'synthetic'):
                 raise AssertionError('incorrect error decoding') from None
@@ -84,8 +89,10 @@ def replay(version):
         for rows in ([], [{'uuid': 'synthetic', 'nested': {'value': 1}}]):
             exercise(route, {'meta': {'limit': 1, 'total_count': len(rows)}, 'objects': rows})
     for route in ROUTES:
-        for status, error in ((401, errors.AuthError), (403, errors.PermissionError),
-                              (429, errors.ClientError), (503, errors.ServerError)):
+        for status, error in ((401, cloudsigma.errors.AuthError),
+                              (403, cloudsigma.errors.PermissionError),
+                              (429, cloudsigma.errors.ClientError),
+                              (503, cloudsigma.errors.ServerError)):
             exercise(route, {'error': 'synthetic'}, status, error)
     print(VERSION, 'installed SDK synthetic contract passed')
 
