@@ -1,0 +1,17 @@
+name: Public API documentation drift
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check bounded public docs snapshot (no SDK or API account)
+        run: python3 -I -B ci/check_api_docs.py
