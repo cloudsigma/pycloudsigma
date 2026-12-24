@@ -1,0 +1,41 @@
+name: NEXT wheel qualification
+run-name: N1 ${{ github.event.number }} ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }}
+on:
+  pull_request:
+    branches: [master]
+    types: [opened, synchronize, reopened, edited]
+permissions: {}
+jobs:
+  candidate:
+    # Requalify on edits too: no skipped check can replace the real result.
+    name: NEXT candidate contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact candidate
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED"
+      - name: Set up candidate Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Build and install candidate wheel from sdist
+        run: |
+          python -m pip --isolated install --index-url https://pypi.org/simple --require-hashes -r ci/requirements-3.12.lock
+          python -m build --no-isolation . --outdir "$RUNNER_TEMP/dist"
+          python -m pip --isolated install --no-index --no-deps "$RUNNER_TEMP"/dist/*.whl
+          python -m pip --isolated check
+      - name: Exercise installed SDK against synthetic next-read-v1
+        env:
+          CLOUDSIGMA_CONFIG: /dev/null
+        run: |
+          cd "$RUNNER_TEMP"
+          python -I -B "$GITHUB_WORKSPACE/ci/next_candidate.py" next-read-v1

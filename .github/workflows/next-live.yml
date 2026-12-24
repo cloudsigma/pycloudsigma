@@ -1,0 +1,93 @@
+name: Trusted NEXT read
+run-name: NEXT live ${{ github.event.workflow_run.head_sha }} ${{ github.event.workflow_run.id }}/${{ github.event.workflow_run.run_attempt }}
+on:
+  workflow_run:
+    workflows: [NEXT wheel qualification]
+    types: [completed]
+permissions: {}
+concurrency:
+  group: next-qa-account
+  cancel-in-progress: false
+  queue: max
+jobs:
+  begin:
+    if: >-
+      github.repository == 'cloudsigma/pycloudsigma' && github.ref == 'refs/heads/master' &&
+      github.event.repository.default_branch == 'master' && github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.workflow_id == 466967392
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    permissions: &writer
+      contents: read
+      actions: read
+      pull-requests: read
+      statuses: write
+    steps:
+      # No checkout. Fetch only these fixed files at this workflow's immutable
+      # default-branch revision, before any QA credentials enter the runner.
+      - &trusted
+        name: Load trusted master helpers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I -S -B - <<'PY'
+          import base64, http.client, json, os, pathlib, re
+          env = os.environ
+          sha = env['GITHUB_SHA']
+          if (env['GITHUB_REPOSITORY'] != 'cloudsigma/pycloudsigma' or
+                  env['GITHUB_EVENT_NAME'] != 'workflow_run' or env['GITHUB_REF'] != 'refs/heads/master' or
+                  not re.fullmatch('[0-9a-f]{40}', sha) or sha != env['GITHUB_WORKFLOW_SHA']):
+              raise SystemExit('Untrusted workflow revision')
+          root = pathlib.Path(env['RUNNER_TEMP']) / 'next-gate' / 'ci'
+          root.mkdir(parents=True)
+          for name in ('next_status.py', 'next_contract.py', 'next_probe.py'):
+              api = http.client.HTTPSConnection('api.github.com', timeout=15)
+              api.request('GET', '/repos/cloudsigma/pycloudsigma/contents/ci/' + name + '?ref=' + sha,
+                          headers={'Authorization': 'Bearer ' + env['GH_TOKEN'], 'User-Agent': 'next-read-gate'})
+              response = api.getresponse()
+              if response.status != 200:
+                  raise SystemExit('Trusted source unavailable')
+              file = json.loads(response.read(100000))
+              api.close()
+              if file['type'] != 'file' or file['path'] != 'ci/' + name or file['encoding'] != 'base64':
+                  raise SystemExit('Unexpected source')
+              (root / name).write_bytes(base64.b64decode(file['content']))
+          PY
+      - name: Publish pending on verified PR head
+        run: python3 -I -S -B "$RUNNER_TEMP/next-gate/ci/next_status.py" pending
+        env:
+          GH_TOKEN: ${{ github.token }}
+  probe:
+    needs: begin
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      statuses: read
+    steps:
+      - *trusted
+      - name: Validate successful candidate attempt
+        run: python3 -I -S -B "$RUNNER_TEMP/next-gate/ci/next_status.py" current
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Fixed authenticated NEXT reads
+        timeout-minutes: 2
+        env:
+          CLOUDSIGMA_QA_USERNAME: ${{ secrets.CLOUDSIGMA_QA_USERNAME }}
+          CLOUDSIGMA_QA_PASSWORD: ${{ secrets.CLOUDSIGMA_QA_PASSWORD }}
+        run: python3 -I -S -B "$RUNNER_TEMP/next-gate/ci/next_probe.py"
+  finish:
+    needs: [begin, probe]
+    if: ${{ !cancelled() && needs.begin.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    permissions: *writer
+    steps:
+      - *trusted
+      - name: Finalize verified PR status
+        run: python3 -I -S -B "$RUNNER_TEMP/next-gate/ci/next_status.py" finish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROBE_RESULT: ${{ needs.probe.result }}
