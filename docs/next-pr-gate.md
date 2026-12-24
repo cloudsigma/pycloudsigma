@@ -134,6 +134,7 @@ and compare the receipt ID with the latest row if available. Check freshness
 job and status), including on reopens, same-SHA edits and reruns. Block on
 conflicts, cancellation, missing approval, missing trigger, stale or ambiguous
 results. Never substitute a label, manual green or privileged PR dispatch.
+
 ### Mandatory read-only integration preflight
 
 Use an independently reviewed **trusted** copy of `ci/next_freshness.py`,
@@ -141,15 +142,19 @@ Use an independently reviewed **trusted** copy of `ci/next_freshness.py`,
 revision (normally protected `master`). Bootstrap the first integration
 from a separately reviewed, pinned operator checkout, **never** the PR tree,
 its environment, artifacts or build host. Use a clean host, synchronized UTC,
-system Python 3.10+ and a dedicated read-only `GH_TOKEN` supplied by the
-operator's secret manager (repository metadata, Actions, contents, pull
-requests, checks and commit statuses: read only). No QA credentials. Set
+system Python 3.10+ and no QA credentials. Public metadata needs no PAT:
+the command below clears the environment, so there is **no Authorization
+header**. Budget both sweeps against the shared anonymous API quota. HTTP
+errors, rate limits, stale server time and unreadable evidence block; never
+shorten the history or skip a pass. If blocked, wait for quota and obtain
+fresh evidence, or use the trusted manual job below once it is available.
+Never give a PAT or other credentials to candidate code. Set
 `TRUSTED` to that checkout's absolute path and `PR`, `HEAD_SHA`, `BASE_SHA`
 to the independently reviewed PR number and full lowercase revisions, not
 values obtained from candidate code. For the coordinator's own integration:
 
 ```sh
-cd / && timeout 180 /usr/bin/python3 -I -S -B "$TRUSTED/ci/next_freshness.py" \
+cd / && env -i PATH=/usr/bin:/bin timeout 180 /usr/bin/python3 -I -S -B "$TRUSTED/ci/next_freshness.py" \
   "$PR" "$HEAD_SHA" "$BASE_SHA" rjcloudsigma
 ```
 
@@ -158,8 +163,9 @@ old receipt. This is deliberately narrower than the publishing workflow:
 only a clean, non-draft, same-repository PR with one expected operator as
 PR author, head author/committer, original actor and triggering actor on
 both latest attempts.
-The login is an explicit reviewed input, not inferred from a run; compare
-its account ID independently during review. Forks, bots, different rerunners,
+The operator must match both the reviewed login `rjcloudsigma` and the
+independently pinned numeric GitHub account ID `8023624`, not just consistent
+values from the API. Forks, bots, different rerunners,
 changed runner step names or missing evidence require separate trusted
 review, not weaker checks. No PR checkout or code fetch, log download,
 GraphQL, POST, status write, dispatch or merge. The CLI uses only fixed-host
@@ -234,6 +240,26 @@ before releasing the account. Only trusted `master` runs may dispatch live QA.
 Fork and Dependabot behavior is unproven. Do not assume approval grants
 secret access or write permissions. Never copy QA secrets to bots or run PR
 code in a privileged job. Do not enable a merge queue without `merge_group`.
+
+### Manual master admission and optional verification
+
+After trusted landing, dispatch [Manual NEXT preflight](../.github/workflows/next-preflight.yml)
+only on protected `master`. Leave all three fields blank for admission alone.
+Confirm the exact master revision and that **admission actually ran** in
+`next-qa` and succeeded; a skipped job is not proof. It only prints a fixed
+message, requests no token permissions, checks out nothing and uses no secrets.
+This tests admission, not the provider, denial policy, or credential validity.
+
+For a separately reviewed open PR, give all three inputs: number, full head
+SHA and full current master SHA. Any input requests a second job; partial or
+invalid inputs cannot pass verification. Require **verify** to run and pass.
+It runs outside the environment with only five read permissions
+(Actions, checks, contents, pull requests and statuses), using `GITHUB_TOKEN`
+as `GH_TOKEN`. Only the fixed helper files at the dispatch's immutable master
+SHA are checked out, never a revision selected by inputs. The job passes
+inputs as quoted data, not shell syntax. It runs the same preflight, not a
+status publisher, merge action or substitute for reviewing the protected PR.
+No automated dispatch, provider access or credential provisioning is added.
 
 ### Staged credential cutover (administrator and operator runbook)
 

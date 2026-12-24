@@ -1,0 +1,60 @@
+name: Manual NEXT preflight
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 'Optional: reviewed PR number (supply all three fields or none)'
+        type: string
+      head:
+        description: Reviewed PR head SHA
+        type: string
+      base:
+        description: Reviewed master SHA
+        type: string
+permissions: {}
+jobs:
+  admission:
+    if: >-
+      github.repository == 'cloudsigma/pycloudsigma' && github.ref == 'refs/heads/master' &&
+      github.event.repository.default_branch == 'master' && github.workflow_sha == github.sha
+    environment: next-qa
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo 'Trusted master admitted; no provider access requested.'
+  verify:
+    needs: admission
+    if: inputs.pr != '' || inputs.head != '' || inputs.base != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: read
+      statuses: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /ci/next_freshness.py
+            /ci/next_status.py
+            /ci/next_contract.py
+      - name: Verify reviewed evidence from trusted master
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+          HEAD_SHA: ${{ inputs.head }}
+          BASE_SHA: ${{ inputs.base }}
+        run: |
+          set -eu
+          test "$GITHUB_REF" = refs/heads/master
+          test "$GITHUB_WORKFLOW_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$BASE_SHA" = "$GITHUB_SHA"
+          cd /
+          timeout 180 /usr/bin/python3 -I -S -B "$GITHUB_WORKSPACE/ci/next_freshness.py" \
+            "$PR" "$HEAD_SHA" "$BASE_SHA" rjcloudsigma
