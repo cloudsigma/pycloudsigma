@@ -1,6 +1,6 @@
 {
   "inputs": {
-    "ci/dev-requirements.lock": "fe411f1cff7e2529836812b6a72dcd577754660a10ea5ff32379a8ebaabd0b9a",
+    "ci/dev-requirements.lock": "9e431ba893e2ef6f2aebaa389579d5f2d563ba87e540804bbfae49a6bfaa36d7",
     "poetry.lock": "181c119c48f53c8b2a797ff16c71a01aa87a024c92c5393aff334db3cbd0360c",
     "pyproject.toml": "16b54cfe8ea361b204d35c2fe82347ddf221cb77c8f4bc0413ac55aaea3b0d2a"
   },
