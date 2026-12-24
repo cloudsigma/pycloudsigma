@@ -1,4 +1,6 @@
 from builtins import str, object
+import hashlib
+import json
 import socket
 import os
 import time
@@ -6,6 +8,7 @@ import requests
 
 from past.builtins import basestring
 
+from cloudsigma import errors
 from cloudsigma.generic import get_client, WebsocketClient, GenericClient
 
 
@@ -88,6 +91,49 @@ class ResourceBase(object):
             query.update(query_params)
         return self.c.get_raw(
             self._get_url() + 'detail/', query_params=query, otp=otp)
+
+    def options(self):
+        """Return the methods advertised for this collection."""
+        return self.c.options(self._get_url())
+
+    def iter_pages(self, query_params=None, *, limit=100, offset=0,
+                   max_pages=100, detail=False):
+        """Yield intact finite pages using documented offsets, never next URLs."""
+        query = dict(query_params or {})
+        if 'limit' in query or 'offset' in query:
+            raise ValueError('pass limit and offset as keyword arguments')
+        if (type(limit) is not int or limit <= 0 or type(offset) is not int or offset < 0
+                or type(max_pages) is not int or max_pages <= 0):
+            raise ValueError('positive limit/max_pages and nonnegative offset required')
+        read = self.list_detail_raw if detail else self.list_raw
+        seen = set()
+        for _ in range(max_pages):
+            page = read(dict(query, limit=limit, offset=offset))
+            if not isinstance(page, dict) or not isinstance(page.get('objects'), list):
+                raise errors.ApiClientError('invalid collection envelope')
+            items, meta = page['objects'], page.get('meta')
+            if (not isinstance(meta, dict) or type(meta.get('offset')) is not int
+                    or meta['offset'] != offset or type(meta.get('total_count')) is not int
+                    or meta['total_count'] < 0 or len(items) > limit):
+                raise errors.ApiClientError('invalid collection pagination metadata')
+            total = meta['total_count']
+            if not items and offset < total:
+                raise errors.ApiClientError('collection pagination made no progress')
+            # Detect ignored offsets even when the server echoes the requested offset.
+            fingerprint = hashlib.sha256(json.dumps(items, sort_keys=True).encode()).digest()
+            if fingerprint in seen:
+                raise errors.ApiClientError('repeated collection page')
+            seen.add(fingerprint)
+            offset += len(items)
+            yield page
+            if offset >= total:
+                return
+        raise errors.ApiClientError('collection page limit reached')
+
+    def iter_items(self, query_params=None, **kwargs):
+        """Yield objects lazily with the same safeguards as iter_pages."""
+        for page in self.iter_pages(query_params, **kwargs):
+            yield from page['objects']
 
     def _pepare_data(self, data):
         res_data = data
@@ -674,6 +720,19 @@ class Accounts(ResourceBase):
         """
         return self.c.post_empty_ack(
             self._get_url() + 'action/', {}, query_params={'do': 'check_login'})
+
+    def check_login_with_return_uuid(self, username, password):
+        """Authenticated service check; preserve JSON or the documented empty 200."""
+        if not all(isinstance(value, str) and value for value in (username, password)):
+            raise ValueError('nonempty username and password required')
+        try:
+            return self.c.post_empty_ack(
+                self._get_url() + 'action/', {'username': username, 'password': password},
+                query_params={'do': 'check_login_with_return_uuid'}, preserve_envelope=True)
+        except errors.ApiClientError as exc:
+            # Do not surface echoed user credentials in a service error message.
+            raise type(exc)('service login check failed', status_code=exc.status_code,
+                            request_id=exc.request_id) from None
 
     def authenticate_asynchronous(self):
         # data empty see TUR-1346
