@@ -78,7 +78,11 @@ write times out, inspect state before deciding whether to submit it again.
 - [Create payloads](https://github.com/cloudsigma/pycloudsigma/blob/master/docs/resource-contracts.md): choose `create_definition()` for bare scheduler, snapshot, remote snapshot and modern router definitions. Legacy `create()` wraps objects.
 - [Quotes and purchases](https://github.com/cloudsigma/pycloudsigma/blob/master/docs/price-envelopes.md): `SubscriptionCalculator.calculate_raw()` quotes; `Subscriptions.create_raw()` **purchases**. Both preserve totals and line items.
 
-For a test VM, use `Drive.create()` for a disk and `Server.create()` for a
+To test only the server definition, use a
+[stopped server with no drives or NICs](https://github.com/cloudsigma/pycloudsigma/blob/master/docs/live-acceptance.md#testing-a-stopped-server-definition).
+It still requires a one-use VNC password.
+
+For a bootable test VM, use `Drive.create()` for a disk and `Server.create()` for a
 server. Wait for the drive to become available. Attach its UUID in `drives`
 with boot order and device channel, configure `nics` deliberately (public
 DHCP can expose the VM), then review the full definition before `update()`.
@@ -149,5 +153,7 @@ poll indefinitely or delete data. They are not the offline test suite.
 without provider credentials. The [API map](https://github.com/cloudsigma/pycloudsigma/blob/master/api_contract/README.md)
 links documented operations to SDK methods, including inherited methods.
 Offline tests check request and response behavior, not live availability or
-permissions. [Live acceptance](https://github.com/cloudsigma/pycloudsigma/blob/master/docs/live-acceptance.md)
+permissions. The [PR gate](https://github.com/cloudsigma/pycloudsigma/blob/master/docs/next-pr-gate.md)
+pairs a synthetic run of the proposed SDK with independent read-only NEXT
+checks from trusted `master` code. [Post-merge acceptance](https://github.com/cloudsigma/pycloudsigma/blob/master/docs/live-acceptance.md)
 is separate and can create billable resources.
