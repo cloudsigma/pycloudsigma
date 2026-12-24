@@ -583,7 +583,6 @@ class Subscriptions(ResourceBase):
         """Enable automatic renewal for a documented subscription."""
         return self._action(uuid, 'auto_renew', data or {})
 
-
 class GroupedSubscriptions(ResourceBase):
     """Read grouped subscriptions with list() or list_raw().
 
@@ -694,6 +693,13 @@ class BackupScheduler(ResourceBase):
     """
     resource_name = 'backupschedulers'
 
+    def create_definition(self, data, query_params=None, *, otp=None):
+        """Create a scheduler using the published bare JSON definition."""
+        if not isinstance(data, dict):
+            raise TypeError('scheduler definition must be a mapping')
+        return self.c.post(self._get_url(), data, return_list=False,
+                           query_params=query_params or {}, otp=otp)
+
 
 class CurrentUsage(ResourceBase):
     resource_name = 'currentusage'
@@ -706,6 +712,13 @@ class Usage(ResourceBase):
 
 class Snapshot(ResourceBase):
     resource_name = 'snapshots'
+
+    def create_definition(self, data, query_params=None, *, otp=None):
+        """Create a snapshot using the documented bare definition body."""
+        if not isinstance(data, dict):
+            raise TypeError('snapshot definition must be a mapping')
+        return self.c.post(self._get_url(), data, return_list=False,
+                           query_params=query_params or {}, otp=otp)
 
     def delete_many(self, uuids):
         """Request ordinary snapshot collection deletion in one HTTP request.
@@ -899,6 +912,18 @@ class Locations(ResourceBase):
 
 class RemoteSnapshot(ResourceBase):
     resource_name = 'remotesnapshots'
+
+    def create_definition(self, data, query_params=None, *, otp=None):
+        """Create at the declared remote route with a bare definition body.
+
+        Public examples currently demonstrate the definition only on the
+        local snapshots route; this helper does not redirect that route or
+        claim remote provider acceptance.
+        """
+        if not isinstance(data, dict):
+            raise TypeError('remote snapshot definition must be a mapping')
+        return self.c.post(self._get_url(), data, return_list=False,
+                           query_params=query_params or {}, otp=otp)
 
     def delete_many(self, uuids):
         """Request remote snapshot collection deletion in one HTTP request.
