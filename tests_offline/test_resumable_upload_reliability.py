@@ -1,8 +1,7 @@
 import threading
 import tempfile
-import unittest
 from pathlib import Path
-from unittest import mock
+from unittest import TestCase, mock
 
 import requests
 
@@ -18,7 +17,7 @@ class DummyClient:
         return 'https://api.example' + path
 
 
-class ResumableUploadReliabilityTests(unittest.TestCase):
+class ResumableUploadReliabilityTests(TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
