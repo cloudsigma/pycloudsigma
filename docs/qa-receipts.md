@@ -22,15 +22,16 @@ predicate, never the rejected data.
   `api_root` → `""`, `capabilities` → `capabilities/`, `cloud_status` →
   `cloud_status/`, `virtual_routers` → `virtual_routers/`. Each check contains
   that `name` and `path`, `status: "passed"`, `status_code: 200`, nonnegative
-  integer `elapsed_ms`, boolean `location_present` and `shape`. Shape is `{}`
+  integer `elapsed_ms`, `location_present: false` and `shape`. Shape is `{}`
   for non-JSON, `{"json":"invalid"}` on decode failure, or `type` (`dict`,
   `list`, `str`, `int`, `float`, `bool`, `NoneType`) with a nonnegative integer
   `key_count` for dictionaries or `count` for lists only. Shape is diagnostic;
-  the router check also validates the raw collection in memory. No header
+  require a dictionary with `key_count` at least two for the router check,
+  which also validates the raw collection in memory. No header
   values, request IDs, arbitrary endpoints or response bodies are public.
 - `owned-resource-lifecycle-<run_id>` → `lifecycle.jsonl`: exactly **six**
-  records in order, one triplet for `tags`, then one for `drive`. Every record
-  has `scenario` and `run_name`. Require the same name within a triplet,
+  LF-terminated records in order, one triplet for `tags`, then one for `drive`.
+  Every record has `scenario` and `run_name`. Require the same name within a triplet,
   full match `pycloudsigma-qa-[0-9a-f]{32}`, distinct across scenarios. The
   only additional fields allowed in each successive record are:
 
@@ -41,10 +42,15 @@ predicate, never the rejected data.
      `["create","read_created","update","read_updated","delete_and_confirm_absence"]`
      and `cleanup` exactly `{"status":"deleted","absence_confirmed":true}`.
 
-  Require distinct fingerprints across the two scenarios. The deletion check
-  means an ownership read, **one** SDK DELETE that returned normally and a
-  subsequent singleton GET returning HTTP 404. `absent` on the pre-DELETE
-  GET is an idempotent cleanup result, not a successful CRUD test. It fails
+  Require distinct, nonzero fingerprints across the two scenarios. The deletion
+  check reports an ownership read, **one** SDK DELETE with an empty HTTP 204
+  and a subsequent singleton GET returning HTTP 404. The CLI rejects ambiguous
+  404 evidence, including an extant object or a conflicting error category.
+  It accepts an empty body, `{}`, a single `notexist` error (including a
+  singleton list or error wrapper), or a sole `error` string meaning “not
+  found” (case-insensitive, optional final period). The public receipt is
+  not independent proof of the wire response or account. `absent` on the
+  pre-DELETE GET is an idempotent cleanup result, not a successful CRUD test. It fails
   the scenario without issuing DELETE or starting the next scenario. A failed
   earlier operation remains a failure even if cleanup later succeeded.
 
@@ -53,8 +59,11 @@ predicate, never the rejected data.
 `resource_sha256` is lowercase hex SHA-256 of the acknowledged canonical
 lowercase hyphenated UUID's **ASCII bytes**, with no newline, prefix or salt.
 The acknowledgement and final result carry it even if a later operation fails.
-An ambiguous create has no acknowledged fingerprint. The CLI does not expose
-raw IDs; `run_scenario` results and its programmatic callback still contain
+A create without an acknowledged UUID and matching name has no fingerprint.
+Even a matching acknowledgement may be followed by an ownership conflict;
+keep its fingerprint for investigation, not as permission to delete.
+The CLI does not expose raw IDs; `run_scenario` results and its programmatic
+callback still contain
 private `resource_id` values after acknowledgement. `probe()` likewise retains
 private headers. Never log those objects or enable HTTP tracing. Use only the
 public CLI receipts for artifacts. A killed process may leave incomplete logs.

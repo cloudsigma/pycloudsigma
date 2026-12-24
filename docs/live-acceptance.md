@@ -63,10 +63,19 @@ repository's existing hash locks.
 ## Ownership and cleanup
 
 Each scenario assigns a random `pycloudsigma-qa-<32 lowercase hex digits>` name.
-An object becomes eligible for cleanup only after the create acknowledgement
-contains a canonical UUID and that exact name. Every update and delete is preceded by a
-read that verifies identity and an expected invocation name. Tags must have no
-associated resources; drives must have an explicitly empty `mounted_on` list.
+A canonical UUID and that exact name in the create acknowledgement give a
+private recovery reference, not permission to mutate. Before SDK unwrapping,
+the CLI checks bounded responses (at most 1 MiB, identity encoding), strict
+UTF-8 JSON for records and a single unambiguous result. It expects 201 for
+create and 200 for detail and update. Each update and delete requires a fresh
+read of the same UUID and an expected invocation name. Tags must have empty
+`resources`; drives must be unmounted 1 GiB disks with empty `mounted_on`.
+Supplied owner and resource links must match the expected API paths. Owner
+presence and identity must stay consistent for that object; all supplied
+owners must agree across scenarios. Consistently omitted owners are allowed,
+so this is **not** proof of the intended account. Independently confirm the
+exclusive QA account before starting.
+
 Drive edits send the documented mutable definition (`name`, `media`, and
 `size`) together. The next provider rejects a name-only drive PUT with HTTP
 400 even though the prose describes name as independently editable.
@@ -74,11 +83,12 @@ There is no list-and-adopt or account-wide cleanup path.
 
 POST, PUT and DELETE are issued at most once per scenario. Only GET is polled,
 with at most eight attempts per phase and two seconds between attempts. Requests
-use explicit connect/read timeouts. A successful delete is not acceptance until
-a subsequent singleton read returns HTTP 404. Cleanup runs in `finally` after
-an acknowledged creation even when a later assertion or request fails, and a
-termination signal requests cleanup. Forced process termination or runner loss
-can still prevent cleanup.
+use explicit connect/read timeouts, not a total wall-clock deadline. Acceptance
+requires an empty HTTP 204 for DELETE followed by a singleton GET returning
+an unambiguous 404. After acknowledgement, `finally` attempts cleanup even on
+ordinary failures, but contradictory ownership, isolation or wire evidence
+blocks further mutation. A termination signal requests cleanup; runner loss,
+forced termination and uncertain write outcomes can still leave resources.
 
 The CLI flushes its generated run name before POST. After acknowledgement and
 on completion it emits **a SHA-256 fingerprint, not the resource UUID**. A 404
