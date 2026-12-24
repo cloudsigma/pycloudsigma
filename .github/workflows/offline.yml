@@ -23,8 +23,12 @@ jobs:
         run: python -m pip --isolated install --index-url https://pypi.org/simple --require-hashes -r ci/requirements-${{ matrix.python }}.lock
       - name: Build and install exact SDK
         run: |
-          python -m build --no-isolation --wheel . --outdir sdk-dist
+          python -m build --no-isolation --wheel . --outdir direct-dist
+          # Default build creates the sdist and builds its wheel from that archive.
+          python -m build --no-isolation . --outdir sdk-dist
           python -m pip --isolated install --no-index --no-deps sdk-dist/*.whl
+          python -m pip --isolated check
+          CLOUDSIGMA_CONFIG=/dev/null python -I -B ci/test_package.py
       - name: Offline finite suite
         timeout-minutes: 3
         run: python -I -B ci/run_offline.py
