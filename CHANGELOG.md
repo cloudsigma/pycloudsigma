@@ -25,7 +25,8 @@ switching. This candidate targets CPython 3.10–3.12 and CloudSigma API 2.0.
   [reproducible development dependency export](ci/README.md) and
   [archive and installed-wheel checks](docs/packaging.md).
 
-**Known limitation:** the legacy `/virtualrouters/` list returned 404 in QA
-while modern `/virtual_routers/` listing succeeded. These are separate routes;
-no automatic fallback was added. Offline coverage does not certify live
-provisioning, purchases or provider availability.
+**Breaking change:** v3 removes the legacy `/virtualrouters/` resources,
+router-specific children and standalone `/tunnels/` API. [Migrate explicitly](MIGRATION-3.md#replacing-legacy-routers)
+to `cloudsigma.virtual_router.VirtualRouter` on `/virtual_routers/`; no
+fallback or compatibility alias is provided. Live QA requires the modern list.
+Offline coverage does not certify provisioning, purchases or provider availability.

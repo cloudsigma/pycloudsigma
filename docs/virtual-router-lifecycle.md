@@ -1,7 +1,6 @@
 # Modern virtual-router lifecycle
 
-Use `cloudsigma.virtual_router.VirtualRouter` for `/virtual_routers/`, not the
-historical `cloudsigma.resource.VirtualRouters` (`/virtualrouters/`). The
+Use `cloudsigma.virtual_router.VirtualRouter` for `/virtual_routers/`. The
 examples below use a configured `routers` client and an existing logical
 `router_uuid`. They read and prepare data only. They do not provision,
 start, stop, bind, reconcile, delete or save anything.

@@ -1,11 +1,7 @@
 """Customer-facing modern virtual-router helpers.
 
-The legacy :class:`cloudsigma.resource.VirtualRouters` resource targets the
-historical ``/virtualrouters/`` endpoint.  Current Turlo documentation uses
-``/virtual_routers/`` and stores IPsec tunnels inside a router configuration.
-This module keeps that route distinct and leaves the response object
-unchanged; callers can use :meth:`ResourceBase.get` when they need fields not
-yet modelled by the SDK.
+Use ``/virtual_routers/`` exclusively. IPsec tunnels are part of the router
+configuration; no legacy endpoint or resource alias is tried.
 """
 
 from __future__ import absolute_import
@@ -326,10 +322,7 @@ class VirtualRouter(ResourceBase):
     def list_tunnels(self, virtual_router_uuid, *, otp=None):
         """Read a router and return its configured IPsec tunnel mappings.
 
-        The provider has no supported public tunnel collection GET in the
-        legacy ``/tunnels/`` resource.  Tunnel discovery therefore belongs to
-        the modern router representation and is a single read of
-        ``/virtual_routers/{uuid}/``.
+        This makes one GET to ``/virtual_routers/{uuid}/``.
         """
         return self._tunnels_from_router(self.get(virtual_router_uuid, otp=otp))
 

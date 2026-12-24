@@ -31,9 +31,11 @@ No page contents, credentials or example responses are added to this snapshot.
 - `basis` records declarations, examples, raw request lines, curl, tables/actions,
   prose, aggregate definitions and representation evidence. `references` are
   relative to the public reference above, except for 44 **historical** routes
-  relative to `sources/`. A missing guide is not a retirement notice. The legacy
-  `/virtualrouters/` is not `/virtual_routers/`; `/tunnels/` collection support
-  remains uncertain. Four **adjacent** protocol/format rows are excluded;
+  relative to `sources/`. V3 retires these SDK bindings, including
+  `/virtualrouters/` and standalone `/tunnels/`: `binding_kind=retired`,
+  empty `binding` and `owner`, former symbol and owner in `notes`. Historical
+  audit status and source indexes are not coverage. This does not assert
+  provider retirement. Four **adjacent** protocol/format rows are excluded;
   selected serial paths and XML codecs are not supported. See `notes` for
   singular/plural upload and tag conflicts, remote examples showing local paths,
   response-shape uncertainty and other limits.
@@ -48,7 +50,7 @@ No page contents, credentials or example responses are added to this snapshot.
 Run `python -I -B ci/run_offline.py` with the wheel installed as in
 [offline CI](../.github/workflows/offline.yml). The network-denied
 [operation tests](../tests_offline/test_operation_inventory.py) resolve every
-current and historical method owner, check unique identities and complete
+current method owner, require historical rows to be unbound, check identities and complete
 contract joins, and compare every current prepared request's verb, origin,
 path, action and export format using synthetic responses. Dedicated tests
 cover [policy operations](../tests_offline/test_router_scoped.py),
@@ -199,4 +201,5 @@ operations, but no explicit collection GET declaration, no populated examples
 and an empty rendered schema section. The earlier SDK collection read is
 represented as a synthesized `schema-unavailable` operation row with an
 explicit `provider-unavailable` disposition, source block and QA evidence.
-That row records the gap; it is not a field or support claim.
+Its SDK mapping is now `retired` with no symbols or assertions; the provider
+observation is historical evidence, not a field or support claim.

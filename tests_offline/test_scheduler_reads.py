@@ -1,14 +1,14 @@
 import json,unittest
 from pathlib import Path
 from decimal import Decimal
-from test_router_reads import Wire
+from test_shared_reads import Wire
 from cloudsigma.scheduler_reads import BackupSchedulerReads
 from cloudsigma import errors
 import requests
 class Tests(unittest.TestCase):
  def obj(self,body,status=200,session=False):
   if session:
-   from test_router_session import Wire as LoginWire
+   from test_shared_session import Wire as LoginWire
    w=LoginWire([]);o=BackupSchedulerReads(api_endpoint='https://next.cloudsigma.com/api/2.0/',username='synthetic',password='***',login_method='session',session=w);return o,w
   o=BackupSchedulerReads(api_endpoint='https://next.cloudsigma.com/api/2.0/',username='synthetic',password='***');w=Wire(body,status);o.c._session=w;return o,w
  def test_public(self):

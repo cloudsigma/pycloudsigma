@@ -1,10 +1,4 @@
-"""Probe read-only tunnel route variants without exposing response bodies.
-
-This diagnostic distinguishes an SDK route defect from a provider or location
-that has not enabled the documented tunnel resource. It makes only GET
-requests, refuses redirects, and emits status/header metadata plus a bounded
-JSON response shape. Credentials and response values are never printed.
-"""
+"""Probe required QA reads independently without following redirects or printing bodies."""
 
 import json
 import os
@@ -24,19 +18,21 @@ USERNAME = os.environ.get('CLOUDSIGMA_QA_USERNAME')
 PASSWORD = os.environ.get('CLOUDSIGMA_QA_PASSWORD')
 
 ROUTES = (
-    ('api_root', '', frozenset((200,))),
-    ('capabilities', 'capabilities/', frozenset((200,))),
-    ('cloud_status', 'cloud_status/', frozenset((200,))),
-    # The current provider deliberately returns 404 for collection GET; retain
-    # that as evidence while allowing a future 200 when the endpoint is enabled.
-    ('tunnels_canonical', 'tunnels/', frozenset((200, 404))),
-    # Tastypie redirects the slashless spelling to the canonical route.
-    ('tunnels_without_slash', 'tunnels', frozenset((200, 301))),
-    # The provider currently exposes a broken/unavailable schema endpoint.
-    ('tunnels_schema', 'tunnels/schema/', frozenset((200, 404, 500))),
-    ('virtualrouters_legacy', 'virtualrouters/', frozenset((200,))),
-    ('virtualrouters_underscored', 'virtual_routers/', frozenset((200,))),
+    ('api_root', ''),
+    ('capabilities', 'capabilities/'),
+    ('cloud_status', 'cloud_status/'),
+    ('virtual_routers', 'virtual_routers/'),
 )
+
+
+def _router_page(response):
+    try:
+        page = response.json()
+    except ValueError:
+        return False
+    return (isinstance(page, dict) and isinstance(page.get('meta'), dict)
+            and isinstance(page.get('objects'), list)
+            and all(isinstance(item, dict) for item in page['objects']))
 
 
 def _shape(response):
@@ -61,7 +57,7 @@ def _url(path):
 
 
 def probe(session=None):
-    """Probe all documented and diagnostic route variants."""
+    """Require each read and validate the raw modern router envelope."""
     if not USERNAME or not PASSWORD or ENDPOINT != ALLOWED_ENDPOINT:
         return {
             'status': 'failed',
@@ -73,12 +69,12 @@ def probe(session=None):
     client.auth = (USERNAME, PASSWORD)
     client.trust_env = False
     checks = []
-    for name, path, expected_statuses in ROUTES:
+    for name, path in ROUTES:
         url = _url(path)
         started = time.monotonic()
         try:
             # Limit collection reads to one object. No pagination is followed.
-            params = {'limit': 1} if name.startswith('virtualrouters_') else None
+            params = {'limit': 1} if name == 'virtual_routers' else None
             response = client.get(
                 url,
                 headers={'Accept': 'application/json'},
@@ -97,18 +93,12 @@ def probe(session=None):
             continue
         if response.status_code in (401, 403):
             status = 'authentication_or_permission_failure'
-        elif response.status_code not in expected_statuses:
+        elif response.status_code != 200:
             status = 'unexpected_redirect' if 300 <= response.status_code < 400 else (
                 'unexpected_provider_error' if response.status_code >= 500 else
                 'unexpected_http_status')
-        elif response.status_code == 404:
-            status = 'provider_unavailable'
-        elif response.status_code == 500:
-            status = 'schema_unavailable'
-        elif 300 <= response.status_code < 400:
-            target = urljoin(url, response.headers.get('Location', ''))
-            status = ('redirect_observed' if target == _url('tunnels/')
-                      else 'unexpected_redirect')
+        elif name == 'virtual_routers' and not _router_page(response):
+            status = 'invalid_collection'
         else:
             status = 'passed'
         checks.append({
@@ -123,23 +113,14 @@ def probe(session=None):
             'shape': _shape(response),
             'elapsed_ms': round((time.monotonic() - started) * 1000),
         })
-    failures = [
-        item for item in checks
-        if item['status'] in (
-                'transport_error', 'authentication_or_permission_failure',
-                'unexpected_provider_error', 'unexpected_http_status',
-                'unexpected_redirect')
-    ]
-    gaps = sum(item['status'] in ('provider_unavailable', 'schema_unavailable')
-               for item in checks)
+    failures = sum(item['status'] != 'passed' for item in checks)
     if session is None:
         client.close()
     return {
         'endpoint': ENDPOINT,
-        'status': 'failed' if failures else ('passed_with_known_gaps' if gaps else 'passed'),
+        'status': 'failed' if failures else 'passed',
         'checks': checks,
-        'failed': len(failures),
-        'known_provider_gaps': gaps,
+        'failed': failures,
     }
 
 

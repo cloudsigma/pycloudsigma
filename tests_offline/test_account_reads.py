@@ -1,7 +1,7 @@
 import json,unittest
 from pathlib import Path
 from decimal import Decimal
-from test_router_reads import Wire
+from test_shared_reads import Wire
 from cloudsigma.account_reads import PricingRead,LedgerRead
 from cloudsigma import errors
 import requests
@@ -38,6 +38,6 @@ class Tests(unittest.TestCase):
    w.get=fail
    with self.assertRaises(requests.Timeout):o.get()
  def test_serial_session(self):
-  from test_router_session import Wire as LoginWire
+  from test_shared_session import Wire as LoginWire
   for cls,path in ((PricingRead,'pricing'),(LedgerRead,'ledger')):
    w=LoginWire([]);o=cls(api_endpoint='https://next.cloudsigma.com/api/2.0/',username='synthetic',password='***',login_method='session',session=w);self.assertEqual(o.get(),{'uuid':'synthetic'});self.assertEqual([x[0] for x in w.calls],['POST','GET']);self.assertEqual(w.calls[-1][1],'https://next.cloudsigma.com/api/2.0/'+path+'/');self.assertEqual(w.headers['X-CSRFToken'],'synthetic')

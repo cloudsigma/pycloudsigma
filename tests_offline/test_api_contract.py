@@ -98,6 +98,13 @@ class ApiContractTests(unittest.TestCase):
             self.assertTrue(any("schema-unavailable field contract requires"
                                 in error for error in errors))
 
+    def test_retired_collection_bindings_have_no_active_symbols(self):
+        contract = json.loads(MODULE.MATRIX.read_text())
+        mappings = {op['operation_id']: op['sdk_mapping'] for op in contract['operations']}
+        for route in ('virtualrouters', 'tunnels'):
+            self.assertEqual(mappings[f'GET /api/2.0/{route}/'],
+                             {'status': 'retired', 'symbols': [], 'assertions': []})
+
     def test_manual_matrix_drift_requires_regeneration(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "contract"

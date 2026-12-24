@@ -112,9 +112,10 @@ the UUID creates a drive.** Keep paths, progress logs and IDs private.
 ## Virtual routers
 
 Use `cloudsigma.virtual_router.VirtualRouter` for **`/virtual_routers/`**.
-`cloudsigma.resource.VirtualRouters` and `router_reads.VirtualRouterReads`
-use **`/virtualrouters/`**, a different legacy route. Do not silently switch
-routes on 404 or treat a successful list as proof of service availability.
+Version 3 removes the legacy `/virtualrouters/` family and standalone
+`/tunnels/` bindings. There are no aliases or automatic fallbacks. See the
+[migration guide](https://github.com/cloudsigma/pycloudsigma/blob/master/MIGRATION-3.md#replacing-legacy-routers)
+before porting existing integrations. Listing routers does not prove service availability.
 
 | Task | Guide |
 | --- | --- |

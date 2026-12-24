@@ -1,7 +1,7 @@
 # Scoped virtual router actions
 
-Use `cloudsigma.virtual_router.VirtualRouter` with the owning account, not the
-legacy `VirtualRouters`. In the examples `vr` is an authenticated instance and
+Use `cloudsigma.virtual_router.VirtualRouter` with the owning account.
+In the examples `vr` is an authenticated instance and
 `rid` is the router UUID. Every method below accepts keyword `otp` and returns
 the decoded response **without** unwrapping `objects` (`None` for empty
 202/204). Acceptance is not completion. Check configuration sync and the

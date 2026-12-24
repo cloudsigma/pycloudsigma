@@ -1,8 +1,9 @@
 """Explicit scheduler GETs and collection deletion; no traversal contract."""
-from cloudsigma.router_reads import VirtualRouterReads
+from cloudsigma._raw_read import _RawReadClient
+from cloudsigma.resource import ResourceBase, _AvailabilityGroups
 
 
-class BackupSchedulerReads(VirtualRouterReads):
+class BackupSchedulerReads(ResourceBase):
     """Preserve HTTP200 envelopes/Decimal values using the scoped read client.
 
     Only delete_many is a qualified mutation here. Other inherited mutations
@@ -10,7 +11,18 @@ class BackupSchedulerReads(VirtualRouterReads):
     Existing generic resources are unchanged. Fields projection is list-only.
     """
     resource_name = 'backupschedulers'
+    _client_class = _RawReadClient
 
+    def list(self, query_params=None, *, otp=None):
+        return self._page(query_params=query_params, otp=otp)
+
+    def list_detail(self, query_params=None, *, otp=None):
+        return self._page(detail=True, query_params=query_params, otp=otp)
+
+    def get(self, uuid=None, query_params=None, *, otp=None, limit=None, offset=None):
+        identifier = _AvailabilityGroups._identifier(uuid)
+        return self.c.get(self._get_url() + identifier + '/',
+                          query_params=query_params, otp=otp)
 
     def delete_many(self, uuids):
         """Request scheduler collection deletion, not completion or atomicity.

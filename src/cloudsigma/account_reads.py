@@ -1,6 +1,6 @@
 """Opt-in complete account read envelopes; legacy resources remain unchanged."""
 from cloudsigma.resource import ResourceBase
-from cloudsigma.router_reads import _RawReadClient
+from cloudsigma._raw_read import _RawReadClient
 
 
 class PricingRead(ResourceBase):

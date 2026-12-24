@@ -5,7 +5,7 @@ def deny(e,a):
 sys.addaudithook(deny)
 import requests
 from cloudsigma.generic import GenericClient
-from cloudsigma.router_reads import VirtualRouterReads
+from cloudsigma.scheduler_reads import BackupSchedulerReads
 class Wire:
  def __init__(self,body):self.body=body;self.headers={};self.calls=[]
  def response(self,body):
@@ -16,5 +16,5 @@ class Tests(unittest.TestCase):
  def test_existing_login_compatibility(self):
   for body in ({}, {'objects':[]}, []):
    w=Wire(body);GenericClient(api_endpoint='https://next.cloudsigma.com/api/2.0/',username='synthetic',password='synthetic',login_method='session',session=w)
-   w=Wire(body);o=VirtualRouterReads(api_endpoint='https://next.cloudsigma.com/api/2.0/',username='synthetic',password='synthetic',login_method='session',session=w);self.assertEqual(o.get('safe-id'),{'uuid':'synthetic'});self.assertEqual([x[0] for x in w.calls],['POST','GET']);self.assertEqual(w.calls[0][1],'https://next.cloudsigma.com/api/2.0/accounts/action/');self.assertEqual(w.calls[0][2]['params'],{'do':'login'});self.assertEqual(w.headers['X-CSRFToken'],'synthetic')
+   w=Wire(body);o=BackupSchedulerReads(api_endpoint='https://next.cloudsigma.com/api/2.0/',username='synthetic',password='synthetic',login_method='session',session=w);self.assertEqual(o.get('safe-id'),{'uuid':'synthetic'});self.assertEqual([x[0] for x in w.calls],['POST','GET']);self.assertEqual(w.calls[0][1],'https://next.cloudsigma.com/api/2.0/accounts/action/');self.assertEqual(w.calls[0][2]['params'],{'do':'login'});self.assertEqual(w.headers['X-CSRFToken'],'synthetic')
 if __name__=='__main__':unittest.main(verbosity=2)

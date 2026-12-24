@@ -1,6 +1,6 @@
 """Opt-in snapshot envelopes; raw responses are not redacted."""
 from cloudsigma.resource import Snapshot, _AvailabilityGroups
-from cloudsigma.router_reads import _RawReadClient
+from cloudsigma._raw_read import _RawReadClient
 
 
 class SnapshotReads(Snapshot):

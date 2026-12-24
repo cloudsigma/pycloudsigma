@@ -1,5 +1,5 @@
 """Explicit VMware collection read; no lifecycle or traversal helpers."""
-from cloudsigma.router_reads import _RawReadClient
+from cloudsigma._raw_read import _RawReadClient
 
 
 class VMwareRead:

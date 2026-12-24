@@ -1,6 +1,6 @@
 import json,unittest
 from pathlib import Path
-from test_router_reads import Wire
+from test_shared_reads import Wire
 from cloudsigma.public_key_read import PublicKeyRead
 from cloudsigma import errors
 import requests
@@ -35,5 +35,5 @@ class Tests(unittest.TestCase):
   for name in ('list','list_detail','create','update','delete','clone'):
    self.assertFalse(hasattr(o,name))
  def test_serial_login(self):
-  from test_router_session import Wire as LoginWire
+  from test_shared_session import Wire as LoginWire
   w=LoginWire([]);o=PublicKeyRead(api_endpoint='https://next.cloudsigma.com/api/2.0/',username='synthetic',password='***',login_method='session',session=w);self.assertEqual(o.get('synthetic-id'),{'uuid':'synthetic'});self.assertEqual([x[0] for x in w.calls],['POST','GET']);self.assertEqual(w.calls[-1][1],'https://next.cloudsigma.com/api/2.0/pubkeys/synthetic-id/');self.assertEqual(w.headers['X-CSRFToken'],'synthetic')

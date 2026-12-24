@@ -1,6 +1,6 @@
 import json,unittest
 from pathlib import Path
-from test_router_reads import Wire
+from test_shared_reads import Wire
 from cloudsigma.resource import LibDrive
 from cloudsigma import errors
 import requests
@@ -29,5 +29,5 @@ class Tests(unittest.TestCase):
   # Existing generic API does not provide identifier validation; do not invent it.
   o,w=self.obj('{}');o.get('a/b');self.assertEqual(w.calls[0][0],'https://next.cloudsigma.com/api/2.0/libdrives/a/b/')
  def test_serial_login(self):
-  from test_router_session import Wire as LoginWire
+  from test_shared_session import Wire as LoginWire
   w=LoginWire([]);o=LibDrive(api_endpoint='https://next.cloudsigma.com/api/2.0/',username='synthetic',password='***',login_method='session',session=w);self.assertEqual(o.get('synthetic-id'),{'uuid':'synthetic'});self.assertEqual([x[0] for x in w.calls],['POST','GET']);self.assertEqual(w.calls[-1][1],'https://next.cloudsigma.com/api/2.0/libdrives/synthetic-id/');self.assertEqual(w.headers['X-CSRFToken'],'synthetic')

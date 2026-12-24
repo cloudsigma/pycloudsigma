@@ -3268,10 +3268,8 @@
       "response_examples": [],
       "sdk_mapping": {
         "assertions": [],
-        "status": "provider-unavailable",
-        "symbols": [
-          "cloudsigma.resource.VpnTunnels.list"
-        ]
+        "status": "retired",
+        "symbols": []
       },
       "sources": [
         {
@@ -3358,10 +3356,8 @@
       ],
       "sdk_mapping": {
         "assertions": [],
-        "status": "generic-passthrough",
-        "symbols": [
-          "cloudsigma.resource.VirtualRouters.list"
-        ]
+        "status": "retired",
+        "symbols": []
       },
       "sources": [
         {
