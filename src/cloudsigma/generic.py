@@ -15,6 +15,7 @@ import hmac
 import struct
 import time
 from urllib.parse import urlsplit
+from .retry import delay as retry_delay
 from builtins import object
 from builtins import str
 from future import standard_library
@@ -68,14 +69,20 @@ class GenericClient(object):
             password=None,
             login_method=None,
             request_log_level=None,
-            timeout=15, trust_env=False, proxies=None, session=None, secret=None
+            timeout=15, trust_env=False, proxies=None, session=None, secret=None,
+            retry_attempts=1, retry_time_budget=30
     ):
-        self.api_endpoint = api_endpoint if api_endpoint \
-            else config['api_endpoint']
-        self.username = username if username else config['username']
-        self.password = password if password else config['password']
-        self.secret = secret if secret is not None else config.get('secret')
+        self.api_endpoint = api_endpoint if api_endpoint is not None else config.get('api_endpoint')
+        if not self.api_endpoint:
+            raise ValueError('api_endpoint is required (argument or config)')
         self.login_method = login_method if login_method is not None else config.get('login_method', self.LOGIN_METHOD_BASIC)
+        configured_user, configured_password = config.get('username'), config.get('password')
+        if self.login_method in (self.LOGIN_METHOD_BASIC, self.LOGIN_METHOD_DIGEST, self.LOGIN_METHOD_SESSION):
+            if (username is None and configured_user is None) or (password is None and configured_password is None):
+                raise ValueError('username and password are required for %s authentication' % self.login_method)
+        self.username = configured_user if username is None else username
+        self.password = configured_password if password is None else password
+        self.secret = secret if secret is not None else config.get('secret')
         assert self.login_method in self.LOGIN_METHODS, \
             'Invalid value %r for login_method' % (login_method,)
 
@@ -85,14 +92,18 @@ class GenericClient(object):
             raise ValueError('timeout must be finite and positive')
         if type(trust_env) is not bool or (proxies is not None and type(proxies) is not dict):
             raise ValueError('invalid transport options')
+        if type(retry_attempts) is not int or retry_attempts < 1 or not positive(retry_time_budget):
+            raise ValueError('retry_attempts and retry_time_budget must be positive')
         self.timeout = timeout
+        self.retry_attempts = retry_attempts
+        self.retry_time_budget = retry_time_budget
         self.proxies = dict(proxies) if proxies is not None else None
         self._session = session if session is not None else requests.Session()
         # Borrowed sessions must support requests.Session semantics; policy is explicit.
         self._session.trust_env = trust_env
         self.resp = None
         self.response_hook = None
-        self.request_log_level = request_log_level if request_log_level else \
+        self.request_log_level = request_log_level if request_log_level is not None else \
             config.get('request_log_level', None)
         if self.request_log_level:
             self.request_log_level = self.request_log_level.upper()
@@ -294,9 +305,43 @@ class GenericClient(object):
             return self._session
         return requests
 
+    def _read_get(self, url, kwargs):
+        """GET with explicit bounded retry policy; default remains one attempt."""
+        full_url = self._get_full_url(url)
+        if self.retry_attempts == 1 or 'OTP' in kwargs['headers']:
+            return self.http.get(full_url, **kwargs)
+        started = time.monotonic()
+        for attempt in range(1, self.retry_attempts + 1):
+            remaining = self.retry_time_budget - (time.monotonic() - started)
+            if remaining <= 0:
+                raise requests.Timeout('GET retry time budget exhausted')
+            call_kwargs = dict(kwargs)
+            configured = call_kwargs.get('timeout', self.timeout)
+            if isinstance(configured, tuple):
+                call_kwargs['timeout'] = tuple(min(v, remaining) for v in configured)
+            else:
+                call_kwargs['timeout'] = min(configured, remaining)
+            try:
+                response = self.http.get(full_url, **call_kwargs)
+            except requests.exceptions.ConnectTimeout:
+                if attempt >= self.retry_attempts:
+                    raise
+                wait = retry_delay(attempt)
+                response = None
+            else:
+                if response.status_code not in (429, 502, 503, 504) or attempt >= self.retry_attempts:
+                    return response
+                wait = retry_delay(attempt, response.headers.get('Retry-After'))
+            remaining = self.retry_time_budget - (time.monotonic() - started)
+            if wait > 10 or wait >= remaining:
+                if response is not None:
+                    return response
+                raise requests.Timeout('GET retry time budget exhausted')
+            time.sleep(wait)
+
     def get(self, url, query_params=None, return_list=False, otp=None):
         kwargs = self._get_req_args(query_params=query_params, otp=otp)
-        self.resp = self.http.get(self._get_full_url(url), **kwargs)
+        self.resp = self._read_get(url, kwargs)
         return self._process_response(self.resp, return_list)
 
     def get_raw(self, url, query_params=None, otp=None):
@@ -306,7 +351,7 @@ class GenericClient(object):
         No traversal, schema validation or original JSON lexeme guarantee.
         """
         kwargs = self._get_req_args(query_params=query_params, otp=otp)
-        self.resp = self.http.get(self._get_full_url(url), **kwargs)
+        self.resp = self._read_get(url, kwargs)
         return self._decode_response(self.resp, preserve_envelope=True)
 
     def put(self, url, data, query_params=None, return_list=False, otp=None):
