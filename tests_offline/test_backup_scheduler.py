@@ -42,6 +42,8 @@ class BackupSchedulerTests(unittest.TestCase):
 
     def test_documented_crud_routes_and_envelopes(self):
         self._assert_explicit_bare_definition_helper()
+        from test_resource_create_contracts import ResourceCreateContractTests
+        ResourceCreateContractTests().assert_documented_bare_create_bodies_and_routes()
         responses = [
             (200, {'objects': [{'uuid': 'scheduler-1', 'type': 'snapshot'}],
                    'meta': {'limit': 1, 'offset': 0, 'total_count': 1}}),
