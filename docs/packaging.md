@@ -1,5 +1,9 @@
 # SDK packaging and interpreter qualification
 
+For **3.0.0**, follow the [wheel installation instructions](../README.md#install)
+for normal use. To build from source, use the matching `v3.0.0` tag.
+The commands below are for maintainers and contributors.
+
 `src/cloudsigma/version.py` is authoritative. Both `cloudsigma.__version__`
 and the setuptools backend use it without importing the SDK at build time.
 Poetry requires a static mirror in `[tool.poetry].version`; CI checks that
