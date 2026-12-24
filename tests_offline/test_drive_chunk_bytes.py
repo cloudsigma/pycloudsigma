@@ -1,4 +1,4 @@
-"""Existing Drive chunk byte slicing only; no upload transport qualification."""
+"""Drive chunk byte slicing and one-shot link dispatch."""
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,13 +16,14 @@ class DriveChunkBytesTests(unittest.TestCase):
                           username='fixture', password='synthetic', session=session)
             for number, chunk in enumerate(expected):
                 with self.subTest(number=number), patch(
-                        'cloudsigma.resource.requests.post') as post:
+                        'requests.Session.post') as post:
                     sentinel = object()
                     post.return_value = sentinel
                     result = drive.upload_chunk('/chunk-fixture/', str(path), number, size)
                     self.assertIs(result, sentinel)
                     post.assert_called_once_with(
                         'https://fixture.invalid/api/2.0/chunk-fixture/', data=chunk,
+                        timeout=15, allow_redirects=False,
                         headers={'User-Agent': 'CloudSigma turlo client',
                                  'Content-Type': 'application/octet-stream',
                                  'Accept': 'application/json'})
@@ -48,7 +49,7 @@ class DriveChunkBytesTests(unittest.TestCase):
             drive = Drive(api_endpoint='https://fixture.invalid/api/2.0/',
                           username='fixture', password='synthetic', session=session)
             with tempfile.TemporaryDirectory() as directory, patch(
-                    'cloudsigma.resource.requests.post') as post:
+                    'requests.Session.post') as post:
                 with self.assertRaises(FileNotFoundError):
                     drive.upload_chunk('/chunk-fixture/', str(Path(directory)/'absent'), 0, 4)
                 post.assert_not_called()

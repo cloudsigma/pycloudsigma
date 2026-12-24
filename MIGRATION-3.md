@@ -78,8 +78,14 @@ page = servers.list_raw(query_params={"limit": 10})
    `desired_configuration_version` and review the body. `update()` does not
    add a guard. On conflict re-read and reapply intent, not just the version.
 6. **Transfers:** choose [direct, resumable or legacy CLI](README.md#transfer-drive-images)
-   explicitly. Verify the target before resuming. Check for partial local
-   output and billable drives even when the command failed.
+   explicitly. Resumable `Upload` supports Basic or no auth only. Session/OTP,
+   Digest, custom clients, borrowed sessions and `trust_env=True` now fail at
+   construction; do not switch to weaker auth automatically. Pre-cancellation
+   or an expired deadline can raise `UploadError` during construction.
+   Legacy `Drive.upload_chunk()` sends once without auth or ambient settings;
+   check the raw response for 2xx, not just absence of an exception. Verify
+   the target before resuming. Check for partial local output and billable
+   drives even when the command failed.
 
 Run the [installed-wheel tests](docs/packaging.md) first. For any authorized
 provider validation use a separate test account, inventory resources before

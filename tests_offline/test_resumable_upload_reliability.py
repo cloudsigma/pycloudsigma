@@ -9,14 +9,6 @@ from cloudsigma.resumable_upload import Upload, UploadError
 from cloudsigma.upload_client import CSUploader
 
 
-class DummyClient:
-    username = 'user'
-    password = 'secret'
-
-    def _get_full_url(self, path):
-        return 'https://api.example' + path
-
-
 class ResumableUploadReliabilityTests(TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -32,7 +24,6 @@ class ResumableUploadReliabilityTests(TestCase):
                             'login_method': 'basic'}, **kwargs)
         self.addCleanup(upload.c._session.close)
         self.addCleanup(upload.dc.c._session.close)
-        upload.c = DummyClient()
         return upload
 
     def test_permanent_worker_failure_stops_without_requeue(self):
@@ -61,15 +52,15 @@ class ResumableUploadReliabilityTests(TestCase):
             status_code = 400
             text = 'sensitive server body'
 
-        def get(url, **kwargs):
+        def get(session, url, **kwargs):
             calls.append(('get', kwargs))
             return type('Probe', (), {'status_code': 404})()
 
-        def post(url, **kwargs):
+        def post(session, url, **kwargs):
             calls.append(('post', kwargs))
             return Response()
 
-        with mock.patch('cloudsigma.resumable_upload.requests.get', get), mock.patch('cloudsigma.resumable_upload.requests.post', post):
+        with mock.patch('requests.Session.get', get), mock.patch('requests.Session.post', post):
             with self.assertRaises(Exception) as caught:
                 upload.upload_chunk(1, 0, 4)
         self.assertEqual([c[0] for c in calls], ['get', 'post'])
@@ -82,17 +73,17 @@ class ResumableUploadReliabilityTests(TestCase):
         calls = []
         probe_statuses = iter((404, 200))
 
-        def get(url, **kwargs):
+        def get(session, url, **kwargs):
             calls.append('probe')
             return type('Response', (), {'status_code': next(probe_statuses)})()
 
-        def post(url, **kwargs):
+        def post(session, url, **kwargs):
             calls.append('post')
             if calls.count('post') == 1:
                 raise requests.Timeout('ambiguous')
             return type('Response', (), {'status_code': 201})()
 
-        with mock.patch('cloudsigma.resumable_upload.requests.get', get), mock.patch('cloudsigma.resumable_upload.requests.post', post):
+        with mock.patch('requests.Session.get', get), mock.patch('requests.Session.post', post):
             upload.upload_chunk(1, 0, 4)
         self.assertEqual(calls, ['probe', 'post', 'probe'])
 
@@ -105,7 +96,7 @@ class ResumableUploadReliabilityTests(TestCase):
 
     def test_probe_error_never_posts(self):
         for code in (301, 307, 401, 403, 429, 500):
-            with self.subTest(code=code), mock.patch.object(requests, 'get') as get, mock.patch.object(requests, 'post') as post:
+            with self.subTest(code=code), mock.patch.object(requests.Session, 'get') as get, mock.patch.object(requests.Session, 'post') as post:
                 get.return_value.status_code = code
                 with self.assertRaisesRegex(UploadError, str(code)):
                     self.make_upload().upload_chunk(1, 0, 4)
@@ -113,7 +104,7 @@ class ResumableUploadReliabilityTests(TestCase):
                 post.assert_not_called()
 
     def test_missing_after_timeout_is_not_replayed(self):
-        with mock.patch.object(requests, 'get') as get, mock.patch.object(requests, 'post') as post:
+        with mock.patch.object(requests.Session, 'get') as get, mock.patch.object(requests.Session, 'post') as post:
             get.return_value.status_code = 404
             post.side_effect = requests.Timeout('secret')
             with self.assertRaisesRegex(UploadError, 'uncertain'):
@@ -123,15 +114,16 @@ class ResumableUploadReliabilityTests(TestCase):
             post.assert_called_once()
 
     def test_exhausted_probes_are_bounded_and_redacted(self):
-        with mock.patch.object(requests, 'get', side_effect=requests.Timeout('secret')) as get:
+        with mock.patch.object(requests.Session, 'get', side_effect=requests.Timeout('secret')) as get:
             with self.assertRaisesRegex(UploadError, '3 attempts') as caught:
                 self.make_upload(retry_delay=0).upload_chunk(1, 0, 4)
             self.assertNotIn('secret', str(caught.exception))
             self.assertEqual(get.call_count, 3)
 
     def test_timeout_recomputed_between_probe_and_post(self):
-        upload = self.make_upload(deadline=100)
-        with mock.patch.object(requests, 'get') as get, mock.patch.object(requests, 'post') as post, \
+        with mock.patch('cloudsigma.resumable_upload.time.monotonic', return_value=80):
+            upload = self.make_upload(deadline=100)
+        with mock.patch.object(requests.Session, 'get') as get, mock.patch.object(requests.Session, 'post') as post, \
                 mock.patch('cloudsigma.resumable_upload.time.monotonic', side_effect=[90, 99]):
             get.return_value.status_code = 404
             post.return_value.status_code = 201
@@ -140,13 +132,15 @@ class ResumableUploadReliabilityTests(TestCase):
             self.assertEqual(post.call_args.kwargs['timeout'], 1)
 
     def test_expired_before_creation_or_post(self):
-        upload = self.make_upload(deadline=0)
+        with mock.patch('cloudsigma.resumable_upload.time.monotonic', return_value=-1):
+            upload = self.make_upload(deadline=0)
         upload.drive_uuid = None
         with mock.patch.object(upload, 'create') as create, self.assertRaisesRegex(UploadError, 'deadline'):
             upload.upload()
         create.assert_not_called()
-        upload = self.make_upload(deadline=100)
-        with mock.patch.object(requests, 'get') as get, mock.patch.object(requests, 'post') as post, \
+        with mock.patch('cloudsigma.resumable_upload.time.monotonic', return_value=80):
+            upload = self.make_upload(deadline=100)
+        with mock.patch.object(requests.Session, 'get') as get, mock.patch.object(requests.Session, 'post') as post, \
                 mock.patch('cloudsigma.resumable_upload.time.monotonic', side_effect=[90, 101]):
             get.return_value.status_code = 404
             with self.assertRaisesRegex(UploadError, 'deadline'):
