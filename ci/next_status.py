@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 import re
 import sys
-import time
 
 if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -14,7 +13,12 @@ from ci.next_contract import VERSION
 
 REPO = 'cloudsigma/pycloudsigma'
 CONTEXT = 'next/live-read'
-WORKFLOW = 'next-live.yml'
+REPO_ID = 10505964
+CANDIDATE_ID = 466967392
+CANDIDATE = 'next-candidate.yml'
+LIVE = 'next-live.yml'
+STEPS = ('Checkout exact candidate', 'Verify exact candidate', 'Set up candidate Python',
+         'Build and install candidate wheel from sdist', 'Exercise installed SDK against synthetic ' + VERSION)
 ACTIONS_BOT = 41898282
 
 
@@ -40,107 +44,208 @@ def github(path, payload=None):
         conn.close()
 
 
+def number(value):
+    require(type(value) is int and value > 0)
+    return value
+
+
+def sha(value):
+    require(re.fullmatch('[0-9a-f]{40}', value))
+    return value
+
+
+def fresh(stamp):
+    observed = datetime.strptime(stamp, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
+    require(-30 <= (datetime.now(timezone.utc) - observed).total_seconds() <= 1800)
+
+
+def repository(repo):
+    require(repo['id'] == REPO_ID and repo['full_name'] == REPO)
+
+
+def identity(actor):
+    # Identity consistency, not authorization: no actor earns a bypass.
+    login = actor['login']
+    require(isinstance(login, str) and login and actor['type'] in ('User', 'Bot'))
+    return number(actor['id']), login, actor['type']
+
+
+def workflow(file, name):
+    data = github('/actions/workflows/' + file)
+    require(data['path'] == '.github/workflows/' + file and data['state'] == 'active' and data['name'] == name)
+    return number(data['id'])
+
+
+def recipe(revision):
+    # Compare blob identities only, never download candidate files. A PR cannot
+    # silently redefine next-read-v1, the driver or the job under the same name.
+    paths = {'.github/workflows/' + CANDIDATE, 'ci/next_candidate.py', 'ci/next_contract.py'}
+    result = github(f'/git/trees/{revision}?recursive=1')
+    require(result['truncated'] is False)
+    entries = {entry['path']: sha(entry['sha']) for entry in result['tree']
+               if entry['path'] in paths and entry['type'] == 'blob' and entry['mode'] == '100644'}
+    require(entries.keys() == paths)
+    return entries
+
+
+def run_identity(run):
+    repository(run['repository'])
+    return (number(run['id']), number(run['run_attempt']), number(run['run_number']),
+            number(run['workflow_id']), run['path'], run['event'], sha(run['head_sha']),
+            run['head_branch'], number(run['head_repository']['id']), run['display_title'],
+            identity(run['actor']), identity(run['triggering_actor']))
+
+
 class Gate:
-    def __init__(self, event, env, waiting=False):
-        target = 'pull_request' if waiting else 'pull_request_target'
-        require(env['GITHUB_EVENT_NAME'] == target and env['GITHUB_REPOSITORY'] == REPO)
-        require(event['repository']['full_name'] == REPO and event['repository']['default_branch'] == 'master')
-        action = event['action']
-        require(action in ('opened', 'synchronize', 'reopened') or
-                (action == 'edited' and 'base' in event['changes']))
-        self.number = event['number']
-        require(type(self.number) is int and self.number > 0)
-        pr = event['pull_request']
-        self.head = pr['head']['sha']
-        self.base = pr['base']['sha']
-        for sha in (self.head, self.base):
-            require(re.fullmatch('[0-9a-f]{40}', sha))
-        self.validate(pr)
-        if not waiting:
-            require(env['GITHUB_SHA'] == self.base and env['GITHUB_REF'] == 'refs/heads/master')
-        self.run = (int(env['GITHUB_RUN_ID']), int(env['GITHUB_RUN_ATTEMPT']))
-        self.prefix = f'NEXT PR {self.number} '
-        self.title = self.prefix + self.head + ' ' + pr['updated_at']
+    def __init__(self, event, env):
+        repository(event['repository'])
+        require(env['GITHUB_EVENT_NAME'] == 'workflow_run' and env['GITHUB_REPOSITORY'] == REPO
+                and env['GITHUB_REF'] == 'refs/heads/master' and event['action'] == 'completed'
+                and event['repository']['default_branch'] == 'master')
+        self.base = sha(env['GITHUB_SHA'])
+        require(env['GITHUB_WORKFLOW_SHA'] == self.base)
+        self.actor = (number(int(env['GITHUB_ACTOR_ID'])), env['GITHUB_ACTOR'], env['GITHUB_TRIGGERING_ACTOR'])
+        self.live = (number(int(env['GITHUB_RUN_ID'])), number(int(env['GITHUB_RUN_ATTEMPT'])))
+        candidate = self.candidate = event['workflow_run']
+        self.key = run_identity(candidate)
+        self.source = self.key[:2]
+        self.head = candidate['head_sha']
+        self.branch = candidate['head_branch']
+        self.fork = candidate['head_repository']['id']
+        require(self.branch and self.head != self.base and candidate['event'] == 'pull_request'
+                and candidate['status'] == 'completed' and candidate['conclusion']
+                and candidate['workflow_id'] == event['workflow']['id'] == CANDIDATE_ID
+                and event['workflow']['path'] == candidate['path'] == '.github/workflows/' + CANDIDATE)
+        # The candidate's title is an untrusted assertion only. Cross-check it
+        # against GitHub's association AND the current pull and master ref.
+        match = re.fullmatch(r'N1 ([1-9][0-9]{0,9}) ' + self.base + ' ' + self.head, candidate['display_title'])
+        require(match)
+        self.number = int(match[1])
+        self.prefix = 'NEXT live ' + self.head + ' '
+        self.title = self.prefix + '%d/%d' % self.source
+        self.description = f'{VERSION} PR {self.number} candidate %d/%d live %d/%d' % (*self.source, *self.live)
+        self.url = f'https://github.com/{REPO}/actions/runs/%d/attempts/%d' % self.live
 
-    def validate(self, pr):
-        require(pr['number'] == self.number and pr['state'] == 'open' and pr['head']['sha'] == self.head
-                and pr['base']['repo']['full_name'] == REPO and pr['base']['ref'] == 'master'
-                and pr['base']['sha'] == self.base)
+    def validate_pr(self, pr):
+        head, base = pr['head'], pr['base']
+        require(number(pr['number']) == self.number and head['sha'] == self.head
+                and head['ref'] == self.branch and head['repo']['id'] == self.fork
+                and base['ref'] == 'master' and base['repo']['id'] == REPO_ID and base['sha'] == self.base)
 
-    def latest(self):
-        # Include queued, cancelled and failed runs. Never fall back to an older
-        # green run, even on a new event for the very same commit or a rerun.
-        data = github(f'/actions/workflows/{WORKFLOW}/runs?event=pull_request_target&per_page=100&exclude_pull_requests=true')
-        runs = [r for r in data['workflow_runs'] if r['display_title'].startswith(self.prefix)]
-        if not runs:
-            return None
-        run = max(runs, key=lambda r: r['run_number'])
-        require(run['event'] == 'pull_request_target' and run['path'] == '.github/workflows/' + WORKFLOW)
-        return run
+    def bind(self, candidate):
+        # GitHub can omit pull_requests for forks. Never guess based on a
+        # branch name, actor, PR text or candidate-produced file. Reject an
+        # ambiguous SHA even if a webhook happened to identify just one PR.
+        pulls = github(f'/commits/{self.head}/pulls?per_page=100')
+        require(len(pulls) < 100)
+        open_heads = [pr for pr in pulls if pr['state'] == 'open' and pr['head']['sha'] == self.head]
+        require(len(open_heads) == 1)
+        self.validate_pr(open_heads[0])
+        for run in (self.candidate, candidate):
+            links = run['pull_requests']
+            if not links:
+                require(links == [] and self.fork != REPO_ID)
+            else:
+                require(len(links) == 1)
+                self.validate_pr(links[0])
+        pr = github(f'/pulls/{self.number}')
+        self.validate_pr(pr)
+        repository(pr['base']['repo'])
+        require(pr['state'] == 'open' and pr['id'] == open_heads[0]['id']
+                and github('/git/ref/heads/master')['object']['sha'] == self.base)
+
+    def check_candidate(self, success):
+        require(workflow(CANDIDATE, 'NEXT wheel qualification') == CANDIDATE_ID)
+        candidate = github(f'/actions/runs/{self.source[0]}')
+        require(run_identity(candidate) == self.key and candidate['status'] == 'completed'
+                and candidate['conclusion'] == self.candidate['conclusion'])
+        fresh(candidate['run_started_at'])
+        fresh(candidate['updated_at'])
+        # Include failures, queued runs, cancellations and same-SHA events.
+        data = github(f'/actions/workflows/{CANDIDATE_ID}/runs?event=pull_request&head_sha={self.head}&per_page=100')
+        runs = data['workflow_runs']
+        require(0 < len(runs) == data['total_count'] <= 100)
+        latest = max(runs, key=lambda r: r['run_number'])
+        require(run_identity(latest) == self.key and latest['status'] == 'completed'
+                and latest['conclusion'] == candidate['conclusion'])
+        for other in runs:
+            if other['id'] != candidate['id'] and other['run_attempt'] > 1:
+                require(other['status'] == 'completed' and other['run_started_at'] < candidate['run_started_at'])
+        if success:
+            require(candidate['conclusion'] == 'success' and recipe(self.base) == recipe(self.head))
+            data = github('/actions/runs/%d/attempts/%d/jobs?per_page=100' % self.source)
+            require(data['total_count'] == len(data['jobs']) == 1)
+            job = data['jobs'][0]
+            require((job['run_id'], job['run_attempt']) == self.source and job['head_sha'] == self.head
+                    and job['head_branch'] == self.branch and job['name'] == 'NEXT candidate contract'
+                    and job['status'] == 'completed' and job['conclusion'] == 'success')
+            fresh(job['completed_at'])
+            steps = job['steps']
+            require(all(s['status'] == 'completed' and s['conclusion'] == 'success' for s in steps))
+            require(tuple(s['name'] for s in steps if s['name'] in STEPS) == STEPS)
+        self.bind(candidate)
+
+    def check_live(self):
+        live_id = workflow(LIVE, 'Trusted NEXT read')
+        data = github(f'/actions/workflows/{live_id}/runs?event=workflow_run&per_page=100&exclude_pull_requests=true')
+        # No fallback if this run has fallen outside the bounded window.
+        latest = max((r for r in data['workflow_runs'] if r['display_title'].startswith(self.prefix)),
+                     key=lambda r: r['run_number'])
+        require(run_identity(latest)[:2] == self.live and latest['workflow_id'] == live_id
+                and latest['event'] == 'workflow_run' and latest['path'] == '.github/workflows/' + LIVE
+                and latest['display_title'] == self.title and latest['status'] == 'in_progress'
+                and latest['head_sha'] == self.base and latest['head_branch'] == 'master'
+                and latest['head_repository']['id'] == REPO_ID)
+        require((latest['actor']['id'], latest['actor']['login'], latest['triggering_actor']['login']) == self.actor)
+        fresh(latest['run_started_at'])
 
     def status(self):
         rows = github(f'/commits/{self.head}/statuses?per_page=100')
-        return next((s for s in rows if s['context'] == CONTEXT), None)
+        return next((s for s in rows if s['context'].casefold() == CONTEXT), None)
 
-    def matches(self, row, state, identity):
-        run, attempt = identity
-        return (row is not None and row['state'] == state and row['description'] == VERSION
-                and row['creator']['id'] == ACTIONS_BOT and row['context'] == CONTEXT
-                and row['target_url'] == f'https://github.com/{REPO}/actions/runs/{run}/attempts/{attempt}')
+    def verify(self, row, state):
+        require(row and row['state'] == state and row['context'] == CONTEXT
+                and row['description'] == self.description and row['target_url'] == self.url
+                and identity(row['creator']) == (ACTIONS_BOT, 'github-actions[bot]', 'Bot'))
+        fresh(row['created_at'])
+        return number(row['id'])
 
-    def current(self):
-        run = self.latest()
-        require(run and run['display_title'] == self.title and run['status'] == 'in_progress'
-                and (run['id'], run['run_attempt']) == self.run)
-        self.validate(github(f'/pulls/{self.number}'))
+    def current(self, success=True):
+        self.check_live()
+        self.check_candidate(success)
+        self.verify(self.status(), 'pending')
 
     def publish(self, state):
         require(state in ('pending', 'success', 'failure'))
-        if state != 'pending':
-            require(self.matches(self.status(), 'pending', self.run))
-        self.current()
-        run, attempt = self.run
-        payload = {'context': CONTEXT, 'description': VERSION, 'state': state,
-                   'target_url': f'https://github.com/{REPO}/actions/runs/{run}/attempts/{attempt}'}
+        if state == 'pending':
+            # Even an unsuccessful current attempt invalidates an older green.
+            self.check_live()
+            self.check_candidate(False)
+        else:
+            self.current(success=state == 'success')
+        payload = {'context': CONTEXT, 'description': self.description, 'state': state, 'target_url': self.url}
         receipt = github(f'/statuses/{self.head}', payload)
-        require(self.matches(receipt, state, self.run))
-        require(self.status()['id'] == receipt['id'])
-
-    def ready(self, now):
-        run = self.latest()
-        if not run or run['display_title'] != self.title or run['status'] != 'completed':
-            return False
-        require(run['conclusion'] == 'success')
-        row = self.status()
-        require(self.matches(row, 'success', (run['id'], run['run_attempt'])))
-        observed = datetime.strptime(row['created_at'], '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
-        require(-30 <= (now - observed).total_seconds() <= 1800)
-        self.validate(github(f'/pulls/{self.number}'))
-        # Compare stable fields, not ancillary API data like updated user profiles.
-        latest = self.latest()
-        require(latest and all(latest[k] == run[k] for k in
-                               ('id', 'run_attempt', 'status', 'conclusion', 'display_title')))
-        require(self.status()['id'] == row['id'])
-        return True
-
-    def wait(self):
-        for _ in range(60):
-            if self.ready(datetime.now(timezone.utc)):
-                print(VERSION, 'confirmed for this PR event')
-                return
-            time.sleep(10)
-        raise TimeoutError
+        receipt_id = self.verify(receipt, state)
+        try:
+            require(self.verify(self.status(), state) == receipt_id)
+            if state == 'success':
+                self.check_live()
+                self.check_candidate(True)
+                require(self.verify(self.status(), state) == receipt_id)
+        except Exception:
+            # No atomic compare-and-set exists. Revoke only our own latest
+            # green if a race is detected, never replace a newer attempt.
+            if state == 'success' and self.verify(self.status(), state) == receipt_id:
+                failure = github(f'/statuses/{self.head}', dict(payload, state='failure'))
+                require(self.verify(failure, 'failure') == self.verify(self.status(), 'failure'))
+            raise
 
 
 def main(mode):
     try:
-        gate = Gate(json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_bytes()), os.environ,
-                    waiting=mode == 'wait')
-        if mode == 'wait':
-            gate.wait()
-        elif mode == 'current':
+        gate = Gate(json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_bytes()), os.environ)
+        if mode == 'current':
             gate.current()
-            require(gate.matches(gate.status(), 'pending', gate.run))
         elif mode == 'finish':
             gate.publish('success' if os.environ.get('PROBE_RESULT') == 'success' else 'failure')
         else:

@@ -1,7 +1,7 @@
 """No real GitHub/provider calls, user data, credentials or subprocesses."""
 from contextlib import redirect_stdout, redirect_stderr
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from io import StringIO
 import json
 import os
@@ -132,26 +132,50 @@ class ReadTests(unittest.TestCase):
 
 HEAD = 'a' * 40
 BASE = 'b' * 40
-STAMP = '2026-12-24T14:00:00Z'
-NOW = datetime(2026, 12, 24, 14, 1, tzinfo=timezone.utc)
+STAMP = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+STALE = (datetime.now(timezone.utc) - timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M:%SZ')
 REPO = next_status.REPO
+REPOSITORY = {'id': 10505964, 'full_name': REPO, 'default_branch': 'master'}
+USER = {'id': 1234, 'login': 'pat', 'type': 'User'}
+BOT = {'id': 41898282, 'login': 'github-actions[bot]', 'type': 'Bot'}
 
 
 class GateTests(unittest.TestCase):
     def setUp(self):
-        self.pr = {'number': 11, 'state': 'open', 'updated_at': STAMP, 'head': {'sha': HEAD},
-                   'base': {'ref': 'master', 'sha': BASE, 'repo': {'full_name': REPO}}}
-        self.event = {'repository': {'full_name': REPO, 'default_branch': 'master'},
-                      'action': 'opened', 'number': 11, 'pull_request': self.pr}
-        self.env = {'GITHUB_REPOSITORY': REPO, 'GITHUB_EVENT_NAME': 'pull_request_target',
-                    'GITHUB_RUN_ID': '42', 'GITHUB_RUN_ATTEMPT': '1',
+        self.pr = {'number': 11, 'id': 111, 'state': 'open',
+                   'head': {'sha': HEAD, 'ref': 'feature', 'repo': dict(REPOSITORY)},
+                   'base': {'ref': 'master', 'sha': BASE, 'repo': dict(REPOSITORY)}}
+        self.associations = [deepcopy(self.pr)]
+        self.source = {'id': 20, 'run_attempt': 1, 'run_number': 10, 'status': 'completed',
+                       'path': '.github/workflows/next-candidate.yml', 'event': 'pull_request',
+                       'actor': USER, 'triggering_actor': USER, 'workflow_id': 466967392,
+                       'run_started_at': STAMP, 'updated_at': STAMP, 'conclusion': 'success',
+                       'head_sha': HEAD, 'head_branch': 'feature', 'pull_requests': [deepcopy(self.pr)],
+                       'head_repository': dict(REPOSITORY), 'repository': REPOSITORY,
+                       'display_title': f'N1 11 {BASE} {HEAD}'}
+        self.workflow = {'id': 466967392, 'path': self.source['path'], 'name': 'NEXT wheel qualification',
+                         'state': 'active'}
+        self.event = {'repository': REPOSITORY, 'action': 'completed', 'workflow': deepcopy(self.workflow),
+                      'workflow_run': deepcopy(self.source)}
+        self.env = {'GITHUB_REPOSITORY': REPO, 'GITHUB_EVENT_NAME': 'workflow_run',
+                    'GITHUB_RUN_ID': '42', 'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_WORKFLOW_SHA': BASE,
+                    'GITHUB_ACTOR_ID': '1234', 'GITHUB_ACTOR': 'pat', 'GITHUB_TRIGGERING_ACTOR': 'pat',
                     'GITHUB_REF': 'refs/heads/master', 'GITHUB_SHA': BASE}
-        self.gate = next_status.Gate(self.event, self.env)
-        self.run = {'id': 42, 'run_attempt': 1, 'run_number': 17, 'status': 'in_progress',
-                    'path': '.github/workflows/next-live.yml', 'event': 'pull_request_target',
-                    'display_title': f'NEXT PR 11 {HEAD} {STAMP}'}
-        self.runs = [self.run]
+        self.live = dict(self.source, id=42, path='.github/workflows/next-live.yml', workflow_id=700,
+                         event='workflow_run', head_sha=BASE, head_branch='master', status='in_progress',
+                         display_title=f'NEXT live {HEAD} 20/1', conclusion=None)
+        self.lives = [self.live]
+        self.runs = [self.source]
+        self.job = {'name': 'NEXT candidate contract', 'run_id': 20, 'run_attempt': 1, 'head_sha': HEAD,
+                    'head_branch': 'feature', 'completed_at': STAMP, 'status': 'completed', 'conclusion': 'success',
+                    'steps': [dict(name=name, status='completed', conclusion='success') for name in next_status.STEPS]}
+        self.jobs = [self.job]
         self.rows = []
+        self.tree = {'truncated': False, 'tree': [dict(path=path, type='blob', mode='100644', sha='f' * 40)
+                     for path in ('.github/workflows/next-candidate.yml', 'ci/next_candidate.py', 'ci/next_contract.py')]}
+        self.baseline = deepcopy(self.tree)
+        self.master = BASE
+        self.gate = next_status.Gate(self.event, self.env)
         mock = patch.object(next_status, 'github', side_effect=self.api)
         mock.start()
         self.addCleanup(mock.stop)
@@ -160,112 +184,211 @@ class GateTests(unittest.TestCase):
         if payload is not None:
             self.assertEqual(path, '/statuses/' + HEAD)
             self.assertEqual(set(payload), {'state', 'context', 'description', 'target_url'})
-            row = dict(payload, creator={'id': 41898282}, id=len(self.rows) + 1, created_at=STAMP)
+            row = dict(payload, creator=BOT, id=len(self.rows) + 1, created_at=STAMP)
             self.rows.insert(0, row)
             return row
-        if path == '/pulls/11':
-            return self.pr
-        if path == '/commits/' + HEAD + '/statuses?per_page=100':
-            return self.rows
-        self.assertEqual(path, '/actions/workflows/next-live.yml/runs?event=pull_request_target&per_page=100&exclude_pull_requests=true')
-        return {'workflow_runs': self.runs}
+        return {
+            '/actions/workflows/next-candidate.yml': self.workflow,
+            '/actions/workflows/next-live.yml': dict(self.workflow, id=700, path=self.live['path'],
+                                                     name='Trusted NEXT read'),
+            '/actions/runs/20': self.source,
+            '/actions/runs/20/attempts/1/jobs?per_page=100': {'total_count': len(self.jobs), 'jobs': self.jobs},
+            f'/actions/workflows/466967392/runs?event=pull_request&head_sha={HEAD}&per_page=100':
+                {'total_count': len(self.runs), 'workflow_runs': self.runs},
+            '/actions/workflows/700/runs?event=workflow_run&per_page=100&exclude_pull_requests=true':
+                {'workflow_runs': self.lives},
+            '/pulls/11': self.pr,
+            f'/git/trees/{HEAD}?recursive=1': self.tree,
+            f'/git/trees/{BASE}?recursive=1': self.baseline,
+            '/git/ref/heads/master': {'object': {'sha': self.master}},
+            f'/commits/{HEAD}/pulls?per_page=100': self.associations,
+            f'/commits/{HEAD}/statuses?per_page=100': self.rows,
+        }[path]
 
     def success(self):
         self.gate.publish('pending')
+        self.gate.current()
         self.gate.publish('success')
-        self.run.update(status='completed', conclusion='success')
 
-    def test_open_reopen_sync_and_real_retarget_only(self):
-        for action in ('opened', 'reopened', 'synchronize', 'edited'):
-            event = dict(self.event, action=action, changes={'base': {'ref': {'from': 'other'}}})
-            self.assertEqual(next_status.Gate(event, self.env).head, HEAD)
-        for action in ('edited', 'closed', 'labeled', 'ready_for_review'):
-            with self.assertRaises(ValueError):
-                next_status.Gate(dict(self.event, action=action, changes={'title': {}}), self.env)
-
-    def test_invalid_context_and_untrusted_inputs_rejected(self):
-        for key, value in [('GITHUB_SHA', HEAD), ('GITHUB_REPOSITORY', 'other/repo'),
+    def test_completed_default_context_only(self):
+        for key, value in [('GITHUB_SHA', HEAD), ('GITHUB_WORKFLOW_SHA', HEAD), ('GITHUB_REPOSITORY', 'other/repo'),
                            ('GITHUB_REF', 'refs/heads/other'), ('GITHUB_EVENT_NAME', 'pull_request')]:
             with self.assertRaises(ValueError):
                 next_status.Gate(self.event, dict(self.env, **{key: value}))
-        for number in (True, '11', -1, '11; echo'):
+        for key, value in [('action', 'requested'), ('workflow', dict(self.workflow, id=1)),
+                           ('repository', dict(REPOSITORY, id=1)), ('repository', dict(REPOSITORY, default_branch='dev'))]:
             with self.assertRaises(ValueError):
-                next_status.Gate(dict(self.event, number=number), self.env)
-        for head in ('', 'a' * 39, HEAD + '/statuses', HEAD.upper()):
-            self.pr['head']['sha'] = head
+                next_status.Gate(dict(self.event, **{key: value}), self.env)
+
+    def test_invalid_context_and_untrusted_inputs_rejected(self):
+        for key, value in [('event', 'push'), ('id', True), ('run_attempt', -1), ('workflow_id', 7),
+                           ('head_sha', HEAD + '/statuses'), ('head_sha', HEAD.upper()), ('head_sha', ''),
+                           ('status', 'queued'), ('repository', dict(REPOSITORY, full_name='other/repo')),
+                           ('display_title', 'N1 11;echo'), ('path', 'wrong'), ('actor', dict(USER, id=False))]:
             with self.assertRaises(ValueError):
-                next_status.Gate(self.event, self.env)
+                next_status.Gate(dict(self.event, workflow_run=dict(self.source, **{key: value})), self.env)
 
     def test_publishes_only_on_valid_head_and_attempt(self):
         self.success()
         self.assertEqual([s['state'] for s in self.rows], ['success', 'pending'])
         self.assertEqual(self.rows[0]['context'], 'next/live-read')
-        self.assertEqual(self.rows[0]['description'], 'next-read-v1')
-        self.assertTrue(self.gate.ready(NOW))
+        self.assertEqual(self.rows[0]['description'], 'next-read-v1 PR 11 candidate 20/1 live 42/1')
+        self.assertTrue(self.rows[0]['target_url'].endswith('/actions/runs/42/attempts/1'))
 
     def test_no_final_without_own_pending(self):
         with self.assertRaises(ValueError):
             self.gate.publish('success')
         self.gate.publish('pending')
-        self.rows[0]['target_url'] += '/other'
-        with self.assertRaises(ValueError):
-            self.gate.publish('success')
+        row = self.rows[0]
+        for key, value in [('target_url', 'https://example.invalid'), ('creator', dict(BOT, id=9)),
+                           ('creator', dict(BOT, login='other')), ('context', 'NEXT/live-read'),
+                           ('description', 'wrong'), ('created_at', STALE), ('state', 'success')]:
+            self.rows[0] = dict(row, **{key: value})
+            with self.assertRaises(ValueError):
+                self.gate.publish('success')
         self.assertEqual(len(self.rows), 1)
 
     def test_head_base_or_state_change_prevents_final(self):
         self.gate.publish('pending')
         initial = deepcopy(self.pr)
-        for field, value in [('state', 'closed'), ('base', dict(initial['base'], ref='other')),
-                             ('base', dict(initial['base'], sha=HEAD)), ('head', {'sha': BASE})]:
+        for field, value in [('state', 'closed'), ('number', 12), ('base', dict(initial['base'], ref='other')),
+                             ('base', dict(initial['base'], sha=HEAD)), ('head', dict(initial['head'], sha=BASE)),
+                             ('head', dict(initial['head'], repo={'id': 3})), ('head', dict(initial['head'], ref='x'))]:
             self.pr = dict(initial, **{field: value})
             with self.assertRaises(ValueError):
                 self.gate.publish('success')
+        self.pr = initial
+        self.master = HEAD
+        with self.assertRaises(ValueError):
+            self.gate.publish('success')
         self.assertEqual(len(self.rows), 1)
 
     def test_newer_queued_run_or_new_attempt_prevents_success(self):
         self.gate.publish('pending')
-        self.runs.append(dict(self.run, id=43, run_number=18, status='queued'))
-        with self.assertRaises(ValueError):
-            self.gate.publish('success')
-        self.runs.pop()
-        self.run['run_attempt'] = 2
+        for runs in [self.runs, self.lives]:
+            runs.append(dict(runs[0], id=43, run_number=18, status='queued'))
+            with self.assertRaises(ValueError):
+                self.gate.publish('success')
+            runs.pop()
+            runs[0]['run_attempt'] = 2
+            with self.assertRaises(ValueError):
+                self.gate.publish('success')
+            runs[0]['run_attempt'] = 1
+        self.runs.append(dict(self.source, id=19, run_number=9, run_attempt=2))
         with self.assertRaises(ValueError):
             self.gate.publish('success')
         self.assertEqual(len(self.rows), 1)
 
-    def test_probe_failure_never_qualifies(self):
+    def test_failed_candidate_resets_old_green_but_cannot_probe(self):
+        self.success()
+        self.source['conclusion'] = self.event['workflow_run']['conclusion'] = 'failure'
         self.gate.publish('pending')
-        self.gate.publish('failure')
-        self.run.update(status='completed', conclusion='failure')
         with self.assertRaises(ValueError):
-            self.gate.ready(NOW)
+            self.gate.current()
+        with self.assertRaises(ValueError):
+            self.gate.publish('success')
+        self.gate.publish('failure')
         self.assertEqual(self.rows[0]['state'], 'failure')
 
-    def test_replay_rejects_stale_or_forged_evidence(self):
-        self.success()
-        row = self.rows[0]
-        for key, value in [('state', 'pending'), ('creator', {'id': 1}), ('target_url', 'https://example.invalid'),
-                           ('description', 'wrong'), ('created_at', '2026-12-23T14:00:00Z')]:
-            self.rows[0] = dict(row, **{key: value})
-            with self.assertRaises(ValueError):
-                self.gate.ready(NOW)
-        self.rows.clear()
-        with self.assertRaises(ValueError):
-            self.gate.ready(NOW)
+    def test_probe_failure_never_qualifies(self):
+        self.gate.publish('pending')
+        for result in ('failure', 'skipped', 'cancelled', ''):
+            with patch.dict(os.environ, dict(self.env, GITHUB_EVENT_PATH='event', PROBE_RESULT=result), clear=True), \
+                 patch.object(Path, 'read_bytes', return_value=json.dumps(self.event).encode()):
+                self.assertEqual(next_status.main('finish'), 0)
+            self.assertEqual(self.rows.pop(0)['state'], 'failure')
 
-    def test_older_same_sha_event_does_not_pair(self):
-        self.success()
-        self.run['display_title'] += 'other'
-        self.assertFalse(self.gate.ready(NOW))
+    def test_workflow_id_path_actor_or_api_mismatch(self):
+        for obj, key, value in [(self.workflow, 'id', 701), (self.workflow, 'state', 'disabled_manually'),
+                                (self.source, 'path', 'other'), (self.source, 'event', 'push'),
+                                (self.source, 'triggering_actor', BOT), (self.source, 'conclusion', 'cancelled'),
+                                (self.live, 'actor', BOT), (self.live, 'head_sha', HEAD),
+                                (self.live, 'status', 'completed'), (self.live, 'display_title', f'NEXT live {HEAD} 20/2')]:
+            with patch.dict(obj, {key: value}), self.assertRaises(ValueError):
+                self.gate.publish('pending')
+        self.assertFalse(self.rows)
+
+    def test_stale_attempt_job_or_missing_current_run(self):
+        self.gate.publish('pending')
+        for obj, key in [(self.source, 'updated_at'), (self.source, 'run_started_at'),
+                         (self.job, 'completed_at'), (self.live, 'run_started_at')]:
+            with patch.dict(obj, {key: STALE}), self.assertRaises(ValueError):
+                self.gate.current()
         self.runs.clear()
-        with patch.object(next_status.time, 'sleep'), self.assertRaises(TimeoutError):
-            self.gate.wait()
+        with self.assertRaises(ValueError):
+            self.gate.current()
+        self.lives.clear()
+        with self.assertRaises(ValueError):
+            self.gate.current()
 
-    def test_candidate_rechecks_run_after_reading_status(self):
+    def test_fork_missing_links_requires_exact_github_association(self):
+        for run in (self.source, self.event['workflow_run']):
+            run.update(pull_requests=[], head_repository={'id': 345})
+        for pr in (self.pr, self.associations[0]):
+            pr['head']['repo'] = {'id': 345}
+        self.gate = next_status.Gate(self.event, self.env)
         self.success()
-        with patch.object(self.gate, 'latest', side_effect=[self.run, dict(self.run, run_attempt=2)]), \
-             self.assertRaises(ValueError):
-            self.gate.ready(NOW)
+        self.associations[0]['head']['repo'] = {'id': 346}
+        with self.assertRaises(ValueError):
+            self.gate.publish('pending')
+        self.associations.clear()
+        with self.assertRaises(ValueError):
+            self.gate.publish('pending')
+
+    def test_ambiguous_or_mismatched_pr_links_rejected(self):
+        self.associations.append(dict(self.pr, number=12))
+        with self.assertRaises(ValueError):
+            self.gate.publish('pending')
+        self.associations.pop()
+        for links in ([], [self.pr, self.pr], [dict(self.pr, number=12)]):
+            with patch.dict(self.source, pull_requests=links), self.assertRaises(ValueError):
+                self.gate.publish('pending')
+        self.assertFalse(self.rows)
+
+    def test_required_job_and_steps_cannot_be_skipped_reordered_or_missing(self):
+        self.gate.publish('pending')
+        steps = self.job['steps']
+        for key, value in [('head_sha', BASE), ('run_attempt', 2), ('run_id', 21), ('name', 'ignored'),
+                           ('status', 'queued'), ('conclusion', 'neutral'), ('steps', steps[:-1]),
+                           ('steps', steps[::-1]), ('steps', steps + steps)]:
+            with patch.dict(self.job, {key: value}), self.assertRaises(ValueError):
+                self.gate.current()
+        for step in steps:
+            with patch.dict(step, conclusion='skipped'), self.assertRaises(ValueError):
+                self.gate.publish('success')
+        self.jobs.clear()
+        with self.assertRaises(ValueError):
+            self.gate.current()
+
+    def test_candidate_cannot_redefine_contract_or_driver(self):
+        self.gate.publish('pending')
+        for entry in self.tree['tree']:
+            for field, value in [('sha', HEAD), ('mode', '120000'), ('type', 'tree')]:
+                with patch.dict(entry, {field: value}), self.assertRaises(ValueError):
+                    self.gate.current()
+        with patch.dict(self.tree, truncated=True), self.assertRaises(ValueError):
+            self.gate.current()
+        self.tree['tree'].pop()
+        with self.assertRaises(ValueError):
+            self.gate.current()
+
+    def test_bot_candidate_gets_no_shortcut(self):
+        bot = {'type': 'Bot', 'login': 'dependabot[bot]', 'id': 49699333}
+        for run in (self.source, self.event['workflow_run']):
+            run.update(actor=bot, triggering_actor=bot)
+        self.gate = next_status.Gate(self.event, self.env)
+        self.gate.publish('pending')
+        self.job['steps'][-1]['conclusion'] = 'skipped'
+        with self.assertRaises(ValueError):
+            self.gate.current()
+
+    def test_recheck_final_receipt_and_attempt(self):
+        self.gate.publish('pending')
+        with patch.object(self.gate, 'check_live', side_effect=[None, ValueError]), self.assertRaises(ValueError):
+            self.gate.publish('success')
+        self.assertEqual(self.rows[0]['state'], 'failure')
+        with patch.object(self.gate, 'status', return_value=dict(self.rows[1], state='pending', id=90)), self.assertRaises(ValueError):
+            self.gate.publish('pending')
 
     def test_github_errors_fail_closed_without_logging_details(self):
         output = StringIO()
@@ -278,26 +401,35 @@ class GateTests(unittest.TestCase):
 
 
 class IsolationTests(unittest.TestCase):
-    def test_target_only_trusted_immutable_checkouts(self):
+    def test_only_trusted_default_revision_no_checkout_or_event_shell_input(self):
         trusted = (ROOT / '.github/workflows/next-live.yml').read_text()
-        self.assertEqual(trusted.count('ref: ${{ github.sha }}'), 3)
-        self.assertEqual(trusted.count('persist-credentials: false'), 3)
-        self.assertEqual(trusted.count('statuses: write'), 2)
+        self.assertIn('workflow_run:\n    workflows: [NEXT wheel qualification]\n    types: [completed]', trusted)
+        self.assertIn("sha != env['GITHUB_WORKFLOW_SHA']", trusted)
+        self.assertIn("'next_status.py', 'next_contract.py', 'next_probe.py'", trusted)
+        self.assertEqual(trusted.count('- *trusted'), 2)
+        self.assertEqual(trusted.count('statuses: write'), 1)
+        self.assertIn('permissions: *writer', trusted)
         begin, rest = trusted.split('\n  probe:\n')
         probe, finish = rest.split('\n  finish:\n')
         self.assertNotIn('secrets.', begin + finish)
         self.assertNotIn(': write', probe)
-        for forbidden in ('pip ', 'actions/cache', 'artifact', 'setup-python', 'pull_request.head.ref'):
+        self.assertNotIn('${{ github.event', trusted.split('jobs:')[1])
+        self.assertNotRegex(trusted, r'(?m)^\s*(?:-\s+)?uses:')
+        for forbidden in ('pip ', 'actions/cache', 'artifact', 'setup-python', 'pull_request_target',
+                          'checks: write', 'id-token:', '.outputs.'):
             self.assertNotIn(forbidden, trusted)
 
     def test_candidate_readonly_and_not_implicitly_merge_ref(self):
         candidate = (ROOT / '.github/workflows/next-candidate.yml').read_text()
-        for forbidden in ('secrets.', 'CLOUDSIGMA_QA_', ': write', 'pull_request_target:'):
+        for forbidden in ('secrets.', 'CLOUDSIGMA_QA_', ': write', 'pull_request_target:', 'if:', 'id-token:',
+                          'next_status', 'bootstrap', 'github.token', 'actions: read', 'statuses: read'):
             self.assertNotIn(forbidden, candidate)
+        self.assertIn('name: NEXT candidate contract\n', candidate)
+        self.assertIn('types: [opened, synchronize, reopened, edited]', candidate)
         self.assertIn('ref: ${{ github.event.pull_request.head.sha }}', candidate)
         self.assertIn('persist-credentials: false', candidate)
-        self.assertIn('ci/next_status.py wait', candidate)
-        self.assertIn('NEXT bootstrap (synthetic only)', candidate)
+        for step in next_status.STEPS:
+            self.assertIn('name: ' + step + '\n', candidate)
 
     def test_serialized_with_existing_lifecycle(self):
         for workflow in ('live-qa.yml', 'next-live.yml'):

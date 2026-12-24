@@ -1,4 +1,5 @@
 name: NEXT wheel qualification
+run-name: N1 ${{ github.event.number }} ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }}
 on:
   pull_request:
     branches: [master]
@@ -6,22 +7,15 @@ on:
 permissions: {}
 jobs:
   candidate:
-    # The one pre-installation tree has no target workflow. Do not emit the
-    # paired check name on that base; require independent empirical review.
-    name: >-
-      ${{ (github.event.action == 'edited' && !github.event.changes.base) && 'Ignored NEXT metadata edit' || (github.event.pull_request.base.sha == 'b7dccc4820ee541dce5a7e48c5b0b53117da9fa0' &&
-      github.event.pull_request.head.repo.full_name == 'cloudsigma/pycloudsigma' &&
-      github.event.pull_request.head.ref == 'sdk24/prgate') && 'NEXT bootstrap (synthetic only)' || 'NEXT candidate contract' }}
-    if: github.event.action != 'edited' || github.event.changes.base
+    # Requalify on edits too: no skipped check can replace the real result.
+    name: NEXT candidate contract
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
-      actions: read
-      pull-requests: read
-      statuses: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Checkout exact candidate
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
@@ -29,16 +23,8 @@ jobs:
         env:
           EXPECTED: ${{ github.event.pull_request.head.sha }}
         run: test "$(git rev-parse HEAD)" = "$EXPECTED"
-      - name: Require fresh successful trusted next-read-v1 for this event
-        if: >-
-          ${{ !(github.event.pull_request.base.sha == 'b7dccc4820ee541dce5a7e48c5b0b53117da9fa0' &&
-          github.event.pull_request.head.repo.full_name == 'cloudsigma/pycloudsigma' &&
-          github.event.pull_request.head.ref == 'sdk24/prgate') }}
-        timeout-minutes: 12
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 -I -S -B ci/next_status.py wait
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      - name: Set up candidate Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
       - name: Build and install candidate wheel from sdist
