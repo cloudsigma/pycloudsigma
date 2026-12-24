@@ -14,7 +14,7 @@ import threading
 import argparse
 from cloudsigma.resumable_upload import _UploadWorkers, UploadError
 from past.utils import old_div
-from builtins import str, next, range, object
+from builtins import str, next, range
 from cloudsigma.generic import get_urlparse
 from future import standard_library
 standard_library.install_aliases()
