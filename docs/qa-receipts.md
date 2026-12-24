@@ -54,6 +54,32 @@ predicate, never the rejected data.
   the scenario without issuing DELETE or starting the next scenario. A failed
   earlier operation remains a failure even if cleanup later succeeded.
 
+## Failure-only cleanup evidence
+
+A failed final record can include a separate `cleanup_evidence` object for
+`manual_review_required` or pre-delete `absent`. It never appears on a
+successful cleanup or a creation event. It describes the **last** cleanup
+operation, not a request log. Each poll starts with no observed status.
+
+- `phase`: `pre_read`, `delete_invoked` or `absence_read` means intent at the
+  SDK call boundary, **not** proof of dispatch, delivery or provider action.
+  `pre_response`, `delete_response` or `absence_response` means the Requests
+  response hook ran, even if reading or checking that response failed.
+- `status_code`, when present, is the current hook's observed HTTP integer
+  (100–599), not an exception attribute or proof of validation. Only during
+  absence checks, `delete_status: 204` records an earlier observed 204 that
+  passed the wire checks and whose SDK DELETE returned. Neither field proves
+  removal. A rejected 404 never earns absence credit.
+- `reason` identifies the check reached: `no_response` (no hook observation),
+  `framing` (including stream read), `headers`, `status`, `body`, `mime`,
+  `absence_shape`, `sdk` (after wire checks, including typed HTTP errors),
+  `ownership_or_isolation`, `already_absent` or `not_converged`. These are
+  diagnostics, not a root-cause determination or a reason to retry.
+
+Missing evidence is unknown. In particular, a conflict before cleanup may
+prevent any cleanup read. Never infer a response from an earlier attempt or
+from the absence of a diagnostic. The six-record success rules are unchanged.
+
 ## Private reconciliation after failure
 
 `resource_sha256` is lowercase hex SHA-256 of the acknowledged canonical

@@ -141,9 +141,49 @@ def _bounded_body(response):
     return data
 
 
-def _wire(response, **kwargs):
+class _CleanupEvidence:
+    """Last cleanup call only. Never infer a response from an SDK exception."""
+    responses = {'pre_read': 'pre_response', 'delete_invoked': 'delete_response',
+                 'absence_read': 'absence_response'}
+    reasons = ('no_response', 'framing', 'headers', 'status', 'body', 'mime',
+               'absence_shape', 'sdk', 'ownership_or_isolation', 'already_absent',
+               'not_converged')
+
+    def __init__(self):
+        self.phase = self.reason = self.status = self.delete_status = None
+
+    def start(self, phase):
+        self.phase, self.reason, self.status = phase, 'no_response', None
+
+    def hook(self, response, **kwargs):
+        if self.phase is None:
+            return _wire(response, **kwargs)
+        self.phase = self.responses.get(self.phase, self.phase)
+        self.status = response.status_code
+        _wire(response, evidence=self, **kwargs)
+        self.reason = 'sdk'
+        if self.phase == 'delete_response':
+            self.delete_status = self.status
+
+    def public(self):
+        if (type(self.phase) is not str or self.phase not in (*self.responses, *self.responses.values())
+                or type(self.reason) is not str or self.reason not in self.reasons):
+            return None
+        result = {'phase': self.phase, 'reason': self.reason}
+        if (self.phase in self.responses.values() and type(self.status) is int
+                and 100 <= self.status <= 599):
+            result['status_code'] = self.status
+        if (self.phase in ('absence_read', 'absence_response')
+                and type(self.delete_status) is int and self.delete_status == 204):
+            result['delete_status'] = self.delete_status
+        return result
+
+
+def _wire(response, *, evidence=None, **kwargs):
+    reason = 'framing'
     try:
         data = _bounded_body(response)
+        reason = 'headers'
         method, status = response.request.method, response.status_code
         absent = status == 404 and method == 'GET'
         headers = response.headers
@@ -153,14 +193,18 @@ def _wire(response, **kwargs):
             return  # Let the SDK raise its typed HTTP failure.
         if not failed:
             if not absent:
+                reason = 'status'
                 _require(status == {'POST': 201, 'GET': 200, 'PUT': 200, 'DELETE': 204}[method])
+            reason = 'headers'
             _require(not any(key in headers for key in (
                 'Content-Range', 'WWW-Authenticate', 'Proxy-Authenticate')))
         if absent or status == 204:
             _require('Location' not in headers and 'Content-Location' not in headers)
             if not data and (status == 204 or 'Content-Type' not in headers):
                 return
+            reason = 'body'
             _require(absent)
+        reason = 'mime'
         mime, *params = headers.get('Content-Type', '').lower().split(';')
         _require(mime.strip() == 'application/json' and len(params) <= 1)
         if params:
@@ -168,12 +212,14 @@ def _wire(response, **kwargs):
             _require(key.strip() == 'charset' and charset.strip() in ('utf-8', '"utf-8"'))
         if absent and not data:
             return
+        reason = 'body'
         value = json.loads(data.decode('utf-8'), object_pairs_hook=_unique,
                            parse_float=_finite, parse_constant=_finite)
         if failed:
             _error_body(value)
             return
         if absent:
+            reason = 'absence_shape'
             _absence(value)
             return
         if isinstance(value, dict) and 'objects' in value:
@@ -183,12 +229,15 @@ def _wire(response, **kwargs):
             value = rows[0]
         _require(isinstance(value, dict) and value)
         _no_errors(value)
+        reason = 'headers'
         for header in ('Location', 'Content-Location'):
             if header in headers:
                 kind = response.request.url[len(ENDPOINT):].split('/')[0]
                 path = f"{kind}/{value['uuid']}/"
                 _require(headers[header] in (ENDPOINT + path, '/api/2.0/' + path))
     except Exception:
+        if evidence is not None:
+            evidence.reason = reason
         # In particular, never let malformed 404 evidence escape as an SDK
         # ClientError with status_code=404, or a later clean read erase it.
         try:
@@ -256,14 +305,20 @@ def _detail(resource, identity):
 
 
 def _read_until(resource, identity, names, scenario, expected_name,
-                attempts, sleep, *, owner=_UNSET):
+                attempts, sleep, *, owner=_UNSET, evidence=None):
     for attempt in range(attempts):
+        if evidence is not None:
+            evidence.start('pre_read')
         value = _detail(resource, identity)
         if value is not _ABSENT:
+            if evidence is not None:
+                evidence.reason = 'ownership_or_isolation'
             _owned(value, identity, names, scenario, owner=owner)
             ready = scenario != 'drive' or value.get('status') == 'unmounted'
             if (expected_name is None or value['name'] == expected_name) and ready:
                 return value
+            if evidence is not None:
+                evidence.reason = 'not_converged'
         elif expected_name is None:
             # Cleanup has not sent DELETE. Never turn this into deletion credit.
             return _ABSENT
@@ -272,26 +327,33 @@ def _read_until(resource, identity, names, scenario, expected_name,
     raise AcceptanceError('object did not converge within read budget')
 
 
-def _cleanup(resource, identity, names, scenario, attempts, sleep, *, owner=_UNSET):
+def _cleanup(resource, identity, names, scenario, attempts, sleep, *, owner=_UNSET, evidence=None):
+    if evidence is None:
+        evidence = _CleanupEvidence()
     current = _read_until(resource, identity, names, scenario, None,
-                          attempts, sleep, owner=owner)
+                          attempts, sleep, owner=owner, evidence=evidence)
     if current is _ABSENT:
+        evidence.reason = 'already_absent'
         return {'status': 'absent'}
     # Never repeat DELETE, including after a transport failure with an unknown
     # provider outcome. Subsequent polling only checks absence.
+    evidence.start('delete_invoked')
     resource.delete(identity)
     for attempt in range(attempts):
+        evidence.start('absence_read')
         remaining = _detail(resource, identity)
         if remaining is _ABSENT:
             return {'status': 'deleted', 'absence_confirmed': True}
+        evidence.reason = 'ownership_or_isolation'
         _owned(remaining, identity, names, scenario, owner=owner, deleting=True)
+        evidence.reason = 'not_converged'
         if attempt + 1 < attempts:
             sleep(POLL_INTERVAL)
     raise AcceptanceError('deletion did not converge within read budget')
 
 
 def run_scenario(resource, scenario='tags', *, attempts=POLL_ATTEMPTS,
-                 sleep=time.sleep, emit=None, owners=None):
+                 sleep=time.sleep, emit=None, owners=None, evidence=None):
     """Run one isolated CRUD cycle; failures and cleanup failures both survive.
 
     ``resource`` is a real SDK Tags/Drive instance in production and a strict
@@ -370,7 +432,8 @@ def run_scenario(resource, scenario='tags', *, attempts=POLL_ATTEMPTS,
             try:
                 _require(not conflicted)
                 result['cleanup'] = _cleanup(
-                    resource, identity, names, scenario, attempts, sleep, owner=owner)
+                    resource, identity, names, scenario, attempts, sleep, owner=owner,
+                    evidence=evidence)
                 cleanup = result['cleanup']
                 # Already absent is idempotent cleanup, not CRUD evidence.
                 if (cleanup.get('status') == 'deleted'
@@ -399,7 +462,7 @@ def _public_error(value):
     return result
 
 
-def _emit_public(value):
+def _emit_public(value, *, evidence=None):
     """Project both private recovery events and final results onto JSONL."""
     # These fields are generated locally, never copied from a provider object.
     receipt = {key: value[key] for key in ('scenario', 'run_name', 'phase',
@@ -420,6 +483,11 @@ def _emit_public(value):
         if 'reason' in cleanup:
             public['reason'] = AMBIGUOUS_CREATE
         receipt['cleanup'] = public
+        if (value.get('status') == 'failed' and evidence is not None
+                and cleanup['status'] in ('manual_review_required', 'absent')):
+            diagnostic = evidence.public()
+            if diagnostic is not None:
+                receipt['cleanup_evidence'] = diagnostic
     print(json.dumps(receipt, sort_keys=True), flush=True)
 
 
@@ -458,10 +526,12 @@ def _run(environ):
                 session.headers['Accept-Encoding'] = 'identity'
                 session.stream = True
                 client = factory(**common, session=session)
-                client.attach_response_hook(_wire)
-                result = run_scenario(client, scenario, emit=_emit_public, owners=owners)
+                evidence = _CleanupEvidence()
+                client.attach_response_hook(evidence.hook)
+                result = run_scenario(client, scenario, emit=_emit_public, owners=owners,
+                                      evidence=evidence)
             results.append(result)
-            _emit_public(result)
+            _emit_public(result, evidence=evidence)
             if result['status'] != 'passed':
                 break
     finally:
