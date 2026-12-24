@@ -1,10 +1,21 @@
 [tool.poetry]
 name = "cloudsigma"
+# Verified mirror of src/cloudsigma/version.py (see docs/packaging.md).
 version = "3.0.0rc1"
-description = "CloudSigma's official python library."
+description = "Official Python SDK for the CloudSigma API"
 authors = ["CloudSigma AG <dev-support@cloudsigma.com>"]
-keywords = ["cloud", "cloudsigma", "api", "cloud", "computing"]
-classifiers = ["Programming Language :: Python", "Development Status :: 5 - Production/Stable", "Intended Audience :: System Administrators", "Intended Audience :: Developers"]
+keywords = ["cloud", "cloudsigma", "api", "cloud computing"]
+classifiers = [
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "License :: OSI Approved :: BSD License",
+    "Intended Audience :: System Administrators",
+    "Intended Audience :: Developers"
+]
+license = "BSD-3-Clause"
+documentation = "https://docs.cloudsigma.com/en/latest/"
 homepage = "https://github.com/cloudsigma/pycloudsigma"
 readme = "README.md"
 
