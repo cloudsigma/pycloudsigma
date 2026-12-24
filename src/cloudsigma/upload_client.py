@@ -12,7 +12,7 @@ import sys
 import queue
 import threading
 import argparse
-import time
+from cloudsigma.resumable_upload import _UploadWorkers, UploadError
 from past.utils import old_div
 from builtins import str, next, range, object
 from cloudsigma.generic import get_urlparse
@@ -33,8 +33,9 @@ UPLOAD_HEADERS = {
 }
 
 
-class UploadError(Exception):
-    pass
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
 def console_progress():
@@ -56,7 +57,7 @@ def console_progress():
     return output_progress
 
 
-class CSUploader(object):
+class CSUploader(_UploadWorkers):
 
     def __init__(
             self,
@@ -67,7 +68,9 @@ class CSUploader(object):
             password,
             uuid=None,
             n_threads=5,
-            progress_callback=None
+            progress_callback=None,
+            cancel_event=None,
+            deadline=None
     ):
         self.api_url = api_url
         self.image_path = image_path
@@ -80,12 +83,14 @@ class CSUploader(object):
         self.progress_callback = progress_callback
         self.queue = queue.Queue()
         self.spinner_pos = 0
+        self._configure_workers(cancel_event, deadline)
         self.opener = self.init_auth()
 
         self.progress_lock = threading.RLock()
         self.uploaded_size = 0
 
     def start(self):
+        self._begin_upload()
         self.init_drive_url_or_create_drive()
         LOG.info(
             'Uploading {image_path} to {drive_url}'.format(
@@ -98,18 +103,7 @@ class CSUploader(object):
                     size=old_div(self.size, 1024.0 ** 2),
                     n_chunks=self.size // self.chunk_size))
 
-        self.enqueue_chunks()
-
-        watcher_t = threading.Thread(target=self.queue.join)
-        watcher_t.setDaemon(True)
-        watcher_t.start()
-
-        self.start_threads()
-
-        while watcher_t.is_alive():
-            self.report_progress()
-            time.sleep(0.5)
-        self.report_progress()
+        self._run_workers(0.5)
 
         return self.uuid
 
@@ -157,10 +151,7 @@ class CSUploader(object):
         body = response.read()
         if not 200 <= status <= 299:
             raise UploadError(
-                'Wrong response status code {}. Response was {}'.format(
-                    status,
-                    body
-                )
+                'Wrong response status code {}'.format(status)
             )
         response_data = json.loads(body)
 
@@ -193,6 +184,7 @@ class CSUploader(object):
 
     def enqueue_chunks(self):
         for chunk_number, chunk_offset, real_chunk_size in self.file_chunks():
+            self._remaining(1)
             self.queue.put((chunk_number, chunk_offset, real_chunk_size))
 
     def get_drive_size(self):
@@ -200,25 +192,8 @@ class CSUploader(object):
         response = self.opener.open(req)
         return int(json.loads(response.read())['size'])
 
-    def start_threads(self):
-        for _ in range(self.n_threads):
-            download_thread = threading.Thread(target=self.upload_enqueued)
-            download_thread.setDaemon(True)
-            download_thread.start()
-
-    def upload_enqueued(self):
-        while True:
-            chunk_number, chunk_offset, real_chunk_size = self.queue.get()
-            try:
-                self.upload_chunk(chunk_number, chunk_offset, real_chunk_size)
-            except Exception:
-                LOG.exception(
-                    'Error ocurred for chunk {}'.format(chunk_number))
-                self.queue.put((chunk_number, chunk_offset, real_chunk_size))
-            finally:
-                # Always call task_done even on fail because in order to finish
-                # the number of put calls should be equal to task_done calls
-                self.queue.task_done()
+    def _process_chunk(self, number, offset, size):
+        self.upload_chunk(number, offset, size)
 
     def upload_chunk(self, chunk_number, chunk_offset, real_chunk_size):
         try:
@@ -249,7 +224,9 @@ class CSUploader(object):
                 data,
                 headers=UPLOAD_HEADERS
             )
-            self.opener.open(req)
+            if len(data) != real_chunk_size:
+                raise UploadError('Image truncated during upload')
+            self.opener.open(req).close()
         self.update_progress(real_chunk_size)
 
     def report_progress(self):
@@ -287,7 +264,15 @@ class CSUploader(object):
             self.password
         )
         handler = urllib.request.HTTPBasicAuthHandler(password_mgr)
-        return urllib.request.build_opener(handler)
+        opener = urllib.request.build_opener(handler, _NoRedirect())
+        send = opener.open
+
+        # BasicAuthHandler re-enters opener.open with the original timeout.
+        def open_with_timeout(request, data=None, timeout=30):
+            return send(request, data, timeout=self._remaining(min(30, timeout)))
+
+        opener.open = open_with_timeout
+        return opener
 
 
 if __name__ == '__main__':
@@ -329,7 +314,7 @@ if __name__ == '__main__':
     parser.add_argument(
         '-p',
         '--password',
-        help='Password of the CloudSigma user.'
+        help='Password (prefer hidden prompt; avoid command-line secrets).'
     )
     args = parser.parse_args()
 
@@ -339,6 +324,9 @@ if __name__ == '__main__':
     chunk_size = args.chunk_size
     username = args.username
     password = args.password
+    if password is None:
+        import getpass
+        password = getpass.getpass('CloudSigma password: ')
     uuid = args.drive_uuid
 
     logging.basicConfig(format='%(message)s', level=logging.INFO)
@@ -364,7 +352,7 @@ if __name__ == '__main__':
         )
         res = uploader.start()
     except Exception:
-        LOG.exception('Error')
+        LOG.error('Upload failed; check the drive before resuming')
         sys.exit(1)
 
     LOG.info('\nUpload finished successfully')
