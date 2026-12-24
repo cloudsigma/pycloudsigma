@@ -6,6 +6,7 @@ from past.utils import old_div
 import simplejson
 import requests
 import copy
+from decimal import Decimal
 import logging
 import sys
 import math
@@ -222,11 +223,13 @@ class GenericClient(object):
     def _process_response(self, resp, return_list=False):
         return self._decode_response(resp, return_list)
 
-    def _decode_response(self, resp, return_list=False, preserve_envelope=False):
+    def _decode_response(self, resp, return_list=False, preserve_envelope=False,
+                         *, decimal_prices=False):
         resp_data = None
         request_id = resp.headers.get('X-REQUEST-ID', None)
         if resp.status_code in (200, 201, 202):
-            resp_data = copy.deepcopy(resp.json())
+            options = {'parse_float': Decimal} if decimal_prices else {}
+            resp_data = copy.deepcopy(resp.json(**options))
             if not preserve_envelope and 'objects' in resp_data:
                 resp_data = resp_data['objects']
                 if len(resp_data) == 1 and not return_list:
@@ -372,6 +375,14 @@ class GenericClient(object):
             **kwargs
         )
         return self._process_response(self.resp, return_list)
+
+    def post_raw(self, url, data, query_params=None, otp=None):
+        """POST once and keep the JSON envelope, decoding fractions as Decimal."""
+        kwargs = self._get_req_args(body=data, query_params=query_params, otp=otp)
+        self.resp = self.http.post(
+            self._get_full_url(url), data=simplejson.dumps(data), **kwargs)
+        return self._decode_response(self.resp, preserve_envelope=True,
+                                     decimal_prices=True)
 
     def post_empty_ack(self, url, data, query_params=None):
         """POST an action documenting HTTP 200 with an exactly empty body.
