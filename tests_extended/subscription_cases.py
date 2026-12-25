@@ -177,6 +177,37 @@ class SubscriptionQA(unittest.TestCase):
     def test_cli_quote_higher_private_ceiling_sends_canonical_only(self):
         self._cli_quote_canonical('9.99')
 
+    def test_cli_plan_runs_once_without_sku_ceiling_or_journal_changes(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from ci.subscription_campaign import CAMPAIGN
+        pin_dir = self.directory / CAMPAIGN.pin_directory
+        pin_dir.mkdir(mode=0o700, parents=True)
+        pin = pin_dir / 'qa-account.pin'
+        pin.write_text(ACCOUNT)
+        pin.chmod(0o600)
+        journal = self.directory / '.next-subscription-qa'
+        journal.mkdir(mode=0o700)
+        prompts = []
+        def secret(prompt):
+            prompts.append(prompt)
+            return {'Independent QA account UUID: ': ACCOUNT,
+                    'QA login: ': 'synthetic', 'QA password: ': 'fake'}[prompt]
+        with patch.object(manual_subscriptions, 'private_pin', return_value=ACCOUNT), \
+             patch('builtins.input', return_value='NEXT'), \
+             patch('getpass.getpass', side_effect=secret), \
+             patch('resource.setrlimit'), patch('signal.alarm'), \
+             patch('logging.disable'), patch('pwd.getpwuid') as user, \
+             redirect_stdout(StringIO()) as output:
+            user.return_value.pw_dir = str(self.directory)
+            self.assertEqual(manual_subscriptions.main(['plan']), 0)
+        self.assertEqual(prompts, ['Independent QA account UUID: ', 'QA login: ', 'QA password: '])
+        self.assertNotIn('ceiling', output.getvalue().lower())
+        self.assertEqual(len(self.p.calls), 8)
+        self.assertTrue(all(method == 'GET' for method, path in self.p.calls))
+        self.assertFalse(self.p.quotes or self.p.buys)
+        self.assertEqual(list(journal.iterdir()), [])
+
     def _cli_quote_canonical(self, entered):
         from ci.subscription_campaign import CAMPAIGN
         from contextlib import redirect_stdout

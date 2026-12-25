@@ -113,7 +113,7 @@ def main(args):
                                        accepted=activation_budget)
     else:
         states, result = run(api, project, directory, sku=sku,
-                             ceiling=str(CAMPAIGN.prices[sku]),
+                             ceiling=str(CAMPAIGN.prices[sku]) if args[0] == 'quote' else None,
                              display=lambda key, price, end: print(key, 'EUR', price, 'end', end))
     for key, value in states.items():
         print(key, value)
