@@ -5,6 +5,7 @@ particular its tag setup removes account-wide resources. Only the fresh IDs
 acknowledged by this process are eligible for mutation or cleanup here.
 """
 import hashlib
+import http.client
 import json
 import logging
 import math
@@ -14,6 +15,8 @@ import signal
 import sys
 import time
 import uuid
+import requests
+import urllib3
 
 ENDPOINT = 'https://next.cloudsigma.com/api/2.0/'
 DRIVE_SIZE = 1024 ** 3
@@ -150,6 +153,60 @@ def _tag_chunks(raw):
     finally:
         raw.close()
         raw.release_conn()
+
+
+class _TagHTTPResponse(http.client.HTTPResponse):
+    """Enforce complete CRLF header lines before stdlib normalization."""
+    def begin(self):
+        if self.headers is not None:
+            return super().begin()
+        response = self
+        class Checked:
+            def __init__(self, stream):
+                self.stream, self.total, self.status = stream, 0, True
+
+            def readline(self, limit=-1):
+                line = self.stream.readline(limit)
+                response._tag_header_total += len(line)
+                _require(line.endswith(b'\r\n') and len(line) <= 65536
+                         and response._tag_header_total <= 65536)
+                if self.status:
+                    _require(line.startswith(b'HTTP/'))
+                    self.status = False
+                elif line == b'\r\n':
+                    response._tag_header_done = True
+                    self.status = True
+                return line
+
+            def read(self, size=-1):
+                return self.stream.read(size)
+
+            def close(self):
+                return self.stream.close()
+
+        self._tag_header_total = 0
+        self._tag_header_done = False
+        self.fp = Checked(self.fp)
+        source = self.fp.stream
+        result = super().begin()
+        _require(self._tag_header_done)
+        self.fp = source
+        return result
+
+
+class _TagHTTPConnection(urllib3.connection.HTTPSConnection):
+    """Tag-only urllib3 connection using the strict response parser."""
+    response_class = _TagHTTPResponse
+
+
+class _TagHTTPAdapter(requests.adapters.HTTPAdapter):
+    """Use the strict connection only in an invocation-local tag session."""
+    def init_poolmanager(self, connections, maxsize, block=False, **pool_kwargs):
+        class Pool(urllib3.HTTPSConnectionPool):
+            ConnectionCls = _TagHTTPConnection
+        manager = urllib3.PoolManager(num_pools=connections, maxsize=maxsize, block=block, **pool_kwargs)
+        manager.pool_classes_by_scheme = dict(manager.pool_classes_by_scheme, https=Pool)
+        self.poolmanager = manager
 
 
 def _bounded_body(response, *, tag=False):
@@ -367,6 +424,7 @@ class _TagProof:
         session.trust_env = False
         session.stream = True
         session.headers.update({'Accept-Encoding': 'identity', 'Cache-Control': 'no-cache'})
+        session.mount('https://', _TagHTTPAdapter(max_retries=0))
         return session
 
     def read(self, url, sdk):
