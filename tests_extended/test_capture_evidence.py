@@ -2,7 +2,7 @@
 import io
 import json
 import unittest
-from unittest import mock
+from unittest.mock import patch
 
 import requests
 import urllib3
@@ -52,20 +52,28 @@ class CaptureEvidenceTests(unittest.TestCase):
                 return adapter
             return original_get_adapter(session, url)
 
-        with mock.patch.object(requests.Session, "get_adapter", adapter_for):
+        with patch.object(requests.Session, "get_adapter", adapter_for):
             key = run.owned["acls"]
-            try:
+            rejected = (adapter.error is not None or adapter.status != 404
+                        or adapter.body != b'{"error_type":"notexist"}')
+            if rejected:
+                with self.assertRaises(runner.Stop):
+                    run.call(resource.Acls, "acls/" + key + "/", False, action="get", key=key)
+                self.assertTrue(run.halted)
+            else:
                 run.call(resource.Acls, "acls/" + key + "/", False, action="get", key=key)
-            except runner.Stop:
-                pass
             if followup:
-                try:
+                if rejected:
+                    with self.assertRaises(runner.Stop):
+                        run.call(resource.Acls, "acls/" + key + "/", True,
+                                 action="update", key=key,
+                                 data={"meta": {}, "grantees": [], "rules": [],
+                                       "tags": [], "name": "name-updated"})
+                else:
                     run.call(resource.Acls, "acls/" + key + "/", True,
                              action="update", key=key,
                              data={"meta": {}, "grantees": [], "rules": [],
                                    "tags": [], "name": "name-updated"})
-                except runner.Stop:
-                    pass
         return run, events
 
     def test_empty_html_404_emits_rejected_and_not_absence(self):
@@ -130,7 +138,7 @@ class CaptureEvidenceTests(unittest.TestCase):
                   "meta": {}, "grantees": [], "rules": [], "tags": []}
 
         class Adapter(requests.adapters.HTTPAdapter):
-            def send(inner, request, **kwargs):
+            def send(self, request, **kwargs):
                 calls.append((request.method, request.url))
                 if request.method == fail_method:
                     raise requests.ConnectionError("synthetic transport loss")
@@ -141,7 +149,7 @@ class CaptureEvidenceTests(unittest.TestCase):
                     status=status, headers={"Content-Type": "application/json"},
                     preload_content=False, request_method=request.method,
                 )
-                reply = inner.build_response(request, raw)
+                reply = self.build_response(request, raw)
                 reply._content = False
                 return reply
 
@@ -161,7 +169,7 @@ class CaptureEvidenceTests(unittest.TestCase):
         def adapter_for(session, url):
             return adapter if isinstance(session, runner.Guard) else original(session, url)
 
-        with mock.patch.object(requests.Session, "get_adapter", adapter_for):
+        with patch.object(requests.Session, "get_adapter", adapter_for):
             code, obj = run.call(resource.Acls, "acls/", True, action="create",
                                  data={"meta": {}, "grantees": [], "rules": [], "tags": [], "name": "name"})
             self.assertEqual(code, 201)
@@ -188,7 +196,7 @@ class CaptureEvidenceTests(unittest.TestCase):
         def adapter_for(session, url):
             return adapter if isinstance(session, runner.Guard) else original(session, url)
 
-        with mock.patch.object(requests.Session, "get_adapter", adapter_for):
+        with patch.object(requests.Session, "get_adapter", adapter_for):
             code, _ = run.call(resource.Acls, "acls/", True, action="create",
                                data={"meta": {}, "grantees": [], "rules": [], "tags": [], "name": "name"})
             self.assertEqual(code, 201)
@@ -207,7 +215,7 @@ class CaptureEvidenceTests(unittest.TestCase):
         control.authorization_end = 4102444800
         control.names["acls"] = ["name"]
         control.pending.add("acls")
-        with mock.patch.object(requests.Session, "get_adapter", lambda session, url: valid if isinstance(session, runner.Guard) else original(session, url)):
+        with patch.object(requests.Session, "get_adapter", lambda session, url: valid if isinstance(session, runner.Guard) else original(session, url)):
             code, _ = control.call(resource.Acls, "acls/", True, action="create",
                                    data={"meta": {}, "grantees": [], "rules": [], "tags": [], "name": "name"})
             self.assertEqual(code, 201)

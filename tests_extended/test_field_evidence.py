@@ -181,8 +181,9 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual(len(matches), 1, pair)
             self.assertEqual(op['scope'], 'current')
             documented = {'string': str, 'integer': int, 'boolean': bool, 'null': type(None)}
-            self.assertTrue(set(row['asserted_python_types']) <=
-                            {documented[t].__name__ for t in matches[0]['observed_types']})
+            asserted_types = set(row['asserted_python_types'])
+            observed_types = {documented[t].__name__ for t in matches[0]['observed_types']}
+            self.assertLessEqual(asserted_types, observed_types)
         self.assertEqual(len(ids), len(self.ledger['evidence']))
         self.assertGreater(len(ids), 0)
         self.assertEqual(set(self.ledger), {'schema_version', 'evidence', 'fixtures', 'excluded_live_claims', 'live'})
