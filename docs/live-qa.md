@@ -117,3 +117,37 @@ must not be a required PR dependency. Optional [manual mutation scenarios and
 operator recovery](live-acceptance.md#manual-only-server-and-snapshot-diagnostics)
 require a fresh operator-only acknowledgement and are never scheduled.
 Do not treat scheduling, an empty account, or an HTTP 200 alone as approval.
+
+### Manual-only empty ACL lifecycle
+
+The optional `acl` selection is not part of the schedule or default `reads`
+path. It creates exactly one uniquely named ACL owned by the independently
+pinned dedicated QA account, with `meta={}`, `grantees=[]`, `rules=[]` and
+`tags=[]`. The runner accepts no ACL body, identity, target, grant or account
+input. It requires a complete create acknowledgement and paired reads proving
+the same UUID, owner and empty associations before a rename-only PUT and again
+before one direct DELETE. It then requires fresh direct and installed-SDK
+`notexist` 404s for that same UUID. Ambiguous writes, incomplete projections,
+unexpected/positive associations or identity/owner conflicts freeze cleanup;
+there is no name-based adoption, collection deletion or write replay.
+
+A future live trial requires a separately reviewed trusted `master` revision,
+exclusive dedicated-account custody, operator cleanup availability and explicit
+single-scenario acknowledgement. Independently provision the environment-only
+`NEXT_QA_ACCOUNT_UUID`; do not pass it as an input or derive it from the login.
+Use the same operator, current ten-digit `authorized_at`, and first-attempt
+metadata verification described in [manual-only diagnostics](live-acceptance.md#dispatch-and-limits).
+Example only, not pre-authorization:
+
+```sh
+gh workflow run next-extended.yml --ref master -f scenario=acl -f acknowledge=true -f authorized_at="$(date -u +%s)"
+```
+
+Inspect the sanitized `create_intent`, acknowledgement fingerprint, rename,
+cleanup and paired-absence receipts. If any expected marker is absent or
+cleanup/response evidence is ambiguous, keep the account exclusive and pause
+all further mutations. Do not retry or search/adopt by ACL name. Reconcile
+privately using the acknowledged fingerprint, exact owner and associations;
+without conclusive attribution, retain and escalate rather than delete. The
+current implementation and synthetic tests do not qualify or authorize a live
+trial.

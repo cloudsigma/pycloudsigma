@@ -50,3 +50,38 @@ Use no `tests_extended.` prefix, comments or blank lines. Keep entries sorted
 for review. Run both commands again and inspect the roster diff with the tests.
 Missing, extra and duplicate IDs fail; every ID must run and pass once, with no
 skips or expected failures. There is no automatic roster update.
+
+## Additional ACL, scheduler, network and remote-snapshot fields
+
+[`test_extended_resource_fields.py`](../tests_extended/test_extended_resource_fields.py)
+adds five exact rostered cases at the installed SDK's real Requests adapter. It
+checks `Acls.list_raw` against `GET /acls/`; `BackupScheduler.list_raw/get`
+against `GET /backupschedulers/` and `GET /backupschedulers/{id}/`; `IP` and
+`VLAN.list_detail_raw` against `GET /ips/detail/` and `GET /vlans/detail/`;
+and `RemoteSnapshot.list_detail_raw/get/create_definition` against the
+`/remotesnapshots/` routes. A separate local `Snapshot.create_definition` call
+confirms the local path is distinct, not a fallback. Every test uses fabricated
+identifiers and payload values and an adapter that returns synthetic responses;
+none contacts a provider.
+
+Assertions cover ACL grantee `resource_uri` object (including its nested URI
+and UUID), rule permission and owner linkage; scheduler summary-to-singleton
+identity, schedule subobjects, retention rule quantity/time option zero,
+timezone and boolean values; IP/VLAN owner and subscription linkage, null IP
+server and VLAN bottom tag, empty nameservers/tags and a populated server
+relationship; and remote snapshot drive association, allocated-size zero,
+false metadata, empty tags, filtered page query, and declared endpoint path.
+Remote snapshot mutation error classes (403/409/429/503) must surface after one
+adapter send with request ID retained; this is no replay guarantee for these
+synthetic cases, not a statement of provider acceptance.
+
+The field values are independent synthetic variants. In particular zero, false,
+empty arrays, null, and omitted keys are distinct JSON states; tests do not
+promote them to required API values. The SDK returns decoded JSON structures,
+not model objects, so assertions are about preservation and request routing.
+Pinned example/contract records remain the source of observed documented field
+shapes. Remote snapshot examples reuse local snapshot payloads; the endpoint
+checks here only establish the SDK binding/path and field preservation, not
+remote-resource equivalence or server-side acceptance. Permission, quota and
+rate-limit behavior is covered only by synthetic HTTP errors where listed;
+there are no live ACL, scheduler, IP/VLAN, or remote snapshot writes or reads.

@@ -336,7 +336,7 @@ def selection(env, *, check_age=True):
     if mode == "reads":
         require(env["NEXT_ACK"] == "false")
     else:
-        require(mode in ("snapshot", "server") and event == "workflow_dispatch")
+        require(mode in ("snapshot", "server", "acl") and event == "workflow_dispatch")
         require(env["NEXT_ACK"] == "true" and env["GITHUB_RUN_ATTEMPT"] == "1")
         operator(env)
         if check_age:
@@ -347,7 +347,7 @@ def selection(env, *, check_age=True):
 def dispatch(env):
     # Separate metadata-only step: the read token is never given to a NEXT
     # request, and the QA credentials are not in this step's environment.
-    require(selection(env, check_age=False) in ("server", "snapshot"))
+    require(selection(env, check_age=False) in ("server", "snapshot", "acl"))
     run_id = env["GITHUB_RUN_ID"]
     require(run_id.isascii() and run_id.isdigit() and 0 < len(run_id) <= 20)
     require(env["GH_TOKEN"])
@@ -541,7 +541,7 @@ class Run:
         require(self.cleaning or not self.cancelled)
         require(time.monotonic() < self.end())
         if method != "GET":
-            allowed = {"server": ("servers",), "snapshot": ("drives", "snapshots")}
+            allowed = {"server": ("servers",), "snapshot": ("drives", "snapshots"), "acl": ("acls",)}
             require(kind in allowed.get(self.mode, ()))
             require(method in (("DELETE",) if self.cleaning else ("POST", "PUT")))
             require((kind, method) not in self.writes)
@@ -562,13 +562,31 @@ class Run:
             "delete": "DELETE",
         }.get(action, "GET")
         kind = path.partition("/")[0]
-        if key is not None:
+        if kind == "acls":
+            require(self.mode == "acl" and self.owner is not None)
+            require(cls is resource.Acls)
+            require(action in ("get", "create", "update", "delete"))
+            require(query is None and (method in ("POST", "PUT") or data is None))
+            require(path == "acls/" if method == "POST" else (key is not None and path == f"acls/{identity(key)}/"))
+            if method != "POST":
+                require(self.owned.get("acls") == key)
+            else:
+                require("acls" not in self.owned)
+        elif key is not None:
             require(path == kind + "/" + identity(key) + "/")
         else:
             require(path in {p[0] for p in PLAN})
         if method != "GET":
-            require(sdk and cls is KINDS[kind] and not query)
+            expected_cls = resource.Acls if kind == "acls" else KINDS[kind]
+            require(sdk and cls is expected_cls and not query)
             require((key is None) == (method == "POST"))
+            if kind == "acls" and method in ("POST", "PUT"):
+                expected = dict(meta={}, grantees=[], rules=[], tags=[])
+                if method == "POST":
+                    expected["name"] = self.names["acls"][0]
+                else:
+                    expected["name"] = self.names["acls"][-1]
+                require(data == expected)
         url = requests.Request(method, BASE + path, params=query).prepare().url
         body = {"objects": [data]} if action == "create" else data
         single = key is not None or method == "POST" or path == "profile/"
@@ -788,7 +806,11 @@ class Lifecycle(Run):
                 require("drive" not in obj)
             if kind != "servers":
                 require(not {"nics", "drives"}.intersection(obj))
-            expected = dict(grantees=[], tags=[])
+            if kind == "acls":
+                expected = dict(grantees=[], rules=[], tags=[], meta={})
+                require(set(obj) == {"uuid", "resource_uri", "name", "owner", "grantees", "rules", "tags", "meta"})
+            else:
+                expected = dict(grantees=[], tags=[])
             if kind == "servers":
                 expected.update(
                     drives=[],
@@ -805,7 +827,7 @@ class Lifecycle(Run):
                 if not acknowledgement or "drive" in obj:
                     reference(obj["drive"], "drives", self.owned["drives"])
                 require("snapshots" not in obj)
-            else:
+            elif kind == "drives":
                 expected.update(mounted_on=[], media="disk", size=2**30)
                 if not acknowledgement or "snapshots" in obj:
                     children = obj["snapshots"]
@@ -849,6 +871,7 @@ class Lifecycle(Run):
                         "auto_start",
                         "licenses",
                         "allow_multimount",
+                        "rules",
                     )
                 )
             )
@@ -856,11 +879,13 @@ class Lifecycle(Run):
                 "drives": "unmounted",
                 "snapshots": "available",
                 "servers": "stopped",
-            }[kind]
-            if not acknowledgement or "status" in obj:
+            }.get(kind)
+            if ready and (not acknowledgement or "status" in obj):
                 require(obj["status"] in (ready, "creating", "deleting"))
             if acknowledgement:
                 return False
+            if kind == "acls":
+                return not obj.get("jobs")
             if kind == "drives" and bool(children) != bool(child_key):
                 return False  # wait for the known child's association or removal
             return obj["status"] == ready and not obj.get("jobs")
@@ -873,7 +898,8 @@ class Lifecycle(Run):
         values = []
         absent = 0
         for sdk in (False, True):
-            code, obj = self.call(KINDS[kind], f"{kind}/{key}/", sdk, key=key)
+            cls = resource.Acls if kind == "acls" else KINDS[kind]
+            code, obj = self.call(cls, f"{kind}/{key}/", sdk, key=key)
             if code == 404:
                 if obj is not ABSENT:
                     self.halted = True
@@ -917,7 +943,7 @@ class Lifecycle(Run):
         self.pending.add(kind)
         try:
             code, obj = self.call(
-                KINDS[kind],
+                resource.Acls if kind == "acls" else KINDS[kind],
                 kind + "/",
                 True,
                 action=action,
@@ -949,7 +975,7 @@ class Lifecycle(Run):
         self.names[kind].append(name)
         self.emit("rename_intent", kind=kind, marker=name)
         code, obj = self.call(
-            KINDS[kind],
+            resource.Acls if kind == "acls" else KINDS[kind],
             f"{kind}/{key}/",
             True,
             action="update",
@@ -970,7 +996,7 @@ class Lifecycle(Run):
         self.emit("delete_intent", kind=kind)
         try:
             code, _ = self.call(
-                KINDS[kind], f"{kind}/{key}/", True, action="delete", key=key
+                resource.Acls if kind == "acls" else KINDS[kind], f"{kind}/{key}/", True, action="delete", key=key
             )
             require(code == 204)
         finally:
@@ -985,7 +1011,7 @@ class Lifecycle(Run):
 
     def exercise(self):
         require(
-            self.mode in ("server", "snapshot") and selection(os.environ) == self.mode
+            self.mode in ("server", "snapshot", "acl") and selection(os.environ) == self.mode
         )
         self.principal = identity(os.environ.pop("CLOUDSIGMA_QA_ACCOUNT_UUID"))
         self.expires = approval(os.environ)
@@ -1010,10 +1036,14 @@ class Lifecycle(Run):
             )
             self.create("servers", fields)
             self.rename("servers", fields)
-        else:
+        elif self.mode == "snapshot":
             self.create("drives", dict(media="disk", size=2**30))
             self.create("snapshots", dict(drive=self.owned["drives"], meta={}))
             self.rename("snapshots", {})
+        else:
+            fields = dict(meta={}, grantees=[], rules=[], tags=[])
+            self.create("acls", fields)
+            self.rename("acls", fields)
 
     def lifecycle(self):
         passed = False
@@ -1025,7 +1055,7 @@ class Lifecycle(Run):
             self.emit("exercise_failed")
         finally:
             self.cleaning = True
-            for kind in ("snapshots", "drives", "servers"):
+            for kind in ("snapshots", "drives", "servers", "acls"):
                 if kind not in self.owned:
                     continue
                 if kind == "drives" and "snapshots" in self.pending:
