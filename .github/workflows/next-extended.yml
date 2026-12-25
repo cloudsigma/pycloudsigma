@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       scenario:
-        description: One scenario; reads never mutate
+        description: One scenario; reads never mutate; acl is manual-only
         type: choice
-        options: [reads, snapshot, server]
+        options: [reads, snapshot, server, acl]
         default: reads
         required: true
       authorized_at:
@@ -36,7 +36,7 @@ jobs:
       github.repository == 'cloudsigma/pycloudsigma' && github.ref == 'refs/heads/master' &&
       (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' &&
       ((inputs.scenario == 'reads' && !inputs.acknowledge) ||
-      ((inputs.scenario == 'server' || inputs.scenario == 'snapshot') && inputs.acknowledge &&
+      ((inputs.scenario == 'server' || inputs.scenario == 'snapshot' || inputs.scenario == 'acl') && inputs.acknowledge &&
       github.actor == 'rjcloudsigma' && github.actor_id == '8023624' &&
       github.triggering_actor == 'rjcloudsigma' && github.run_attempt == '1'))))
     runs-on: ubuntu-24.04
