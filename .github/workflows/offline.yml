@@ -30,6 +30,8 @@ jobs:
           python -m pip --isolated install --no-index --no-deps sdk-dist/*.whl
           python -m pip --isolated check
           CLOUDSIGMA_CONFIG=/dev/null python -I -B ci/test_package.py
+      - name: Final release verifier offline controls
+        run: python -I -B ci/test_release_pypi.py
       - name: Offline finite suite
         timeout-minutes: 3
         run: python -I -B ci/run_offline.py
