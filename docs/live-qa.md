@@ -82,14 +82,21 @@ response, returned offsets and page sizes, not just HTTP success. Empty pages
 are valid. `values_equal` records equality separately because account state
 can change between requests. Both schemas must match across the pair and
 satisfy the reviewed method lists and field descriptors (including nested
-fields, types and boolean flags) from `api_contract/sources/audit_logs.json`
-and `virtualrouters.json`. Require the reviewed filter keys with nonempty
-string rules and scalar/null defaults, except the documented empty map at
-router `runtime.fields.stats.default`. Audit field *names* can legitimately
-describe errors. Error markers in result rows, failed statuses and negative
-support flags do not count as successful reads. Audit permits list GET and no detail methods;
-router permits GET/PUT/DELETE on both, plus POST on the list. These methods
-are validated as data, **not executed**. New projections require review.
+fields, types and boolean flags). The audit schema remains checked against
+`api_contract/sources/audit_logs.json`. The modern
+`/virtual_routers/schema/` response uses a separate strict profile in the live
+runner: exactly seven root keys, list methods `delete/get/post/put`, detail
+methods `delete/get/put`, ordering `uuid/name`, four named nonempty-string
+filters, and the exact 19 observed field descriptors. `configuration.fields`
+must be empty. This profile is based on the sanitized public schema structure
+and paired direct/installed-SDK observation recorded 2026-12-25 10:26 UTC; it
+is not a runtime or configuration observation. The historical
+`api_contract/sources/virtualrouters.json` schema block is unbound documentation
+for retired `/virtualrouters/` routes and is not accepted for the modern route.
+The generic historical checker remains for its existing direct tests. Audit
+field *names* can legitimately describe errors. Error markers in result rows,
+failed statuses and negative support flags do not count as successful reads.
+Methods are validated as data, **not executed**. New projections require review.
 Reject invalid UTF-8, duplicate keys, non-finite values, mixed error/success
 and malformed singleton evidence before crediting a pass. The adapter bounds
 responses, including redirects and errors, before SDK decoding (identity
