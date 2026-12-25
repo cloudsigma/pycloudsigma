@@ -81,6 +81,29 @@ Drive edits send the documented mutable definition (`name`, `media`, and
 400 even though the prose describes name as independently editable.
 There is no list-and-adopt or account-wide cleanup path.
 
+For tags only, NEXT may return an empty HTML-typed 404 instead of a JSON
+missing-object response. That is also consistent with a route or visibility
+failure. It is **not sufficient** for absence. The CLI can corroborate this
+one projection with up to eight additional read-only GETs, never an extra
+write. It requires a known owner, completed rename, consistent provider
+version and fresh request IDs. Before the final ownership GET it reads
+`profile/` and `tags/?limit=100` directly, then again via the installed SDK.
+Only after a validated DELETE and a qualifying SDK 404 does it repeat the
+paired reads. See [the exact contrast rules](qa-receipts.md#tag-only-absence-contrast).
+Each extra GET uses a fresh session, the same Basic login, fixed NEXT URL,
+verified TLS, identity encoding, no environment, cookies, redirects or retries,
+and the same byte and timeout bounds. Inventory is held in memory only.
+A positive JSON response can use a checked length or a single strictly
+bounded HTTP/1.1 chunked stream. Only a valid `Vary` field-name list can
+span multiple header lines. Neither exception substitutes for a matching
+principal, complete inventory, empty 204 or explicit zero-length HTML 404.
+
+Missing, incomplete or unavailable pre-delete summaries disable this
+compatibility check; they do not cancel ordinary cleanup authorized by a
+fresh matching detail. A conflicting principal, owner, target name or
+association blocks mutation. No inventory can authorize cleanup by itself.
+Do not retry to compensate for an inconclusive result.
+
 POST, PUT and DELETE are issued at most once per scenario. Only GET is polled,
 with at most eight attempts per phase and two seconds between attempts. Requests
 use explicit connect/read timeouts, not a total wall-clock deadline. Acceptance
