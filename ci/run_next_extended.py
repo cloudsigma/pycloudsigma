@@ -245,6 +245,63 @@ def descriptors(actual, expected):
             descriptors(item["fields"], spec["fields"])
 
 
+MODERN_ROUTER_FIELDS = {
+    "applied_configuration_version": ("integer", True, True, "str", False),
+    "config_error": ("dict", False, True, "str", False),
+    "config_error_code": ("string", False, True, "str", False),
+    "config_pending_seconds": ("integer", True, True, "str", False),
+    "config_pending_since": ("string", True, True, "str", False),
+    "config_status": ("string", True, True, "str", False),
+    "configuration": ("related", True, False, "str", True),
+    "desired_configuration_version": ("integer", True, True, "str", False),
+    "jobs": ("related", True, True, "str", False),
+    "owner": ("related", True, True, "NoneType", False),
+    "package": ("string", True, True, "str", False),
+    "registration_status": ("string", True, True, "str", False),
+    "resource_uri": ("string", True, True, "str", False),
+    "state": ("string", False, True, "NoneType", False),
+    "status": ("string", False, True, "str", False),
+    "subscription_id": ("integer", True, True, "str", False),
+    "type": ("string", True, False, "str", False),
+    "uuid": ("string", True, True, "NoneType", False),
+    "workflow_revision": ("integer", True, True, "str", False),
+}
+MODERN_ROOT_KEYS = {
+    "allowed_detail_http_methods", "allowed_list_http_methods", "default_format",
+    "default_limit", "filtering", "fields", "ordering",
+}
+
+
+def modern_router_schema(value):
+    """Strict validator for the observed modern /virtual_routers/schema/ contract."""
+    require(isinstance(value, dict) and set(value) == MODERN_ROOT_KEYS)
+    list_methods = value["allowed_list_http_methods"]
+    detail_methods = value["allowed_detail_http_methods"]
+    require(isinstance(list_methods, list) and sorted(list_methods) == ["delete", "get", "post", "put"])
+    require(isinstance(detail_methods, list) and sorted(detail_methods) == ["delete", "get", "put"])
+    require(value["ordering"] == ["uuid", "name"])
+    require(value["default_format"] == "application/json")
+    require(type(value["default_limit"]) is int and value["default_limit"] > 0)
+    filters = value["filtering"]
+    require(isinstance(filters, dict) and set(filters) == {"name", "name__contains", "tag", "uuid"})
+    require(all(isinstance(rule, str) and rule.strip() for rule in filters.values()))
+    fields = value["fields"]
+    require(isinstance(fields, dict) and set(fields) == set(MODERN_ROUTER_FIELDS))
+    for name, (field_type, required, readonly, default_type, nested) in MODERN_ROUTER_FIELDS.items():
+        descriptor = fields[name]
+        keys = {"default", "help_text", "readonly", "required", "type"}
+        if nested:
+            keys.add("fields")
+        require(isinstance(descriptor, dict) and set(descriptor) == keys)
+        require(descriptor["type"] == field_type)
+        require(type(descriptor["required"]) is bool and descriptor["required"] is required)
+        require(type(descriptor["readonly"]) is bool and descriptor["readonly"] is readonly)
+        require(isinstance(descriptor["help_text"], str))
+        require(type(descriptor["default"]).__name__ == default_type)
+        if nested:
+            require(descriptor["fields"] == {})
+
+
 def collection(value):
     if isinstance(value, dict):
         if "objects" not in value:
@@ -674,6 +731,24 @@ class Run:
         return counts["passed"] == len(PLAN) and not self.cancelled
 
 
+class LiveRun(Run):
+    """The trusted live runner uses the modern router schema, never the old snapshot."""
+
+    def read_pair(self, path, cls, action, query):
+        if path != "virtual_routers/schema/":
+            return super().read_pair(path, cls, action, query)
+        a, left = self.call(cls, path, False, query=query)
+        b, right = self.call(cls, path, True, action=action, query=query)
+        facts = dict(direct=a, sdk=b)
+        if a != 200 or b != 200:
+            return ("paired_http_error" if a == b else "divergence"), facts
+        require(shape(left) == shape(right))
+        facts["values_equal"] = encode(left) == encode(right)
+        require(facts["values_equal"])
+        modern_router_schema(right)
+        return "paired_200", facts
+
+
 class Lifecycle(Run):
     """IDs enter custody only via this run's validated single-create responses."""
 
@@ -973,6 +1048,10 @@ class Lifecycle(Run):
         return ok
 
 
+def runner_for(mode, auth, emit):
+    return (LiveRun if mode == "reads" else Lifecycle)(auth, mode, emit)
+
+
 def main():
     require(sys.flags.isolated)
     require("site-packages" in Path(resource.__file__).resolve().parts)
@@ -997,7 +1076,7 @@ def main():
             os.fsync(receipt.fileno())
             print(line, flush=True)
 
-        run = (Run if mode == "reads" else Lifecycle)(auth, mode, emit)
+        run = runner_for(mode, auth, emit)
 
         def cancel(*_):
             run.cancelled = True

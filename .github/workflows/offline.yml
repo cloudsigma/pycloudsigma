@@ -36,3 +36,9 @@ jobs:
       - name: Offline extended suite (reviewed test IDs)
         timeout-minutes: 3
         run: python -I -B ci/run_extended.py
+      - name: Offline subscription simulations (reviewed test IDs, denied sockets)
+        timeout-minutes: 3
+        run: python -I -B ci/run_subscription_tests.py
+      - name: Offline router lifecycle simulations (reviewed test IDs, denied sockets)
+        timeout-minutes: 3
+        run: python -I -B ci/run_router_lifecycle.py
