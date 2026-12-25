@@ -160,38 +160,37 @@ class _TagHTTPResponse(http.client.HTTPResponse):
     def begin(self):
         if self.headers is not None:
             return super().begin()
-        response = self
         class Checked:
             def __init__(self, stream):
-                self.stream, self.total, self.status = stream, 0, True
+                self.stream, self.total, self.status, self.done = stream, 0, True, False
 
             def readline(self, limit=-1):
                 line = self.stream.readline(limit)
-                response._tag_header_total += len(line)
-                _require(line.endswith(b'\r\n') and len(line) <= 65536
-                         and response._tag_header_total <= 65536)
+                self.total += len(line)
+                _require(line.endswith(b'\r\n') and self.total <= 65536)
                 if self.status:
                     _require(line.startswith(b'HTTP/'))
-                    self.status = False
+                    self.status, self.done = False, False
                 elif line == b'\r\n':
-                    response._tag_header_done = True
-                    self.status = True
+                    self.status, self.done = True, True
+                else:
+                    # Without a separator a chunk-size line can be mistaken for
+                    # a header by the stdlib. Never accept folding or bare CR/LF.
+                    name, colon, value = line[:-2].partition(b':')
+                    _require(colon and re.fullmatch(rb"[!#$%&'*+.^_`|~0-9A-Za-z-]+", name)
+                             and b'\r' not in value and b'\n' not in value)
                 return line
 
-            def read(self, size=-1):
-                return self.stream.read(size)
-
-            def close(self):
-                return self.stream.close()
-
-        self._tag_header_total = 0
-        self._tag_header_done = False
-        self.fp = Checked(self.fp)
-        source = self.fp.stream
-        result = super().begin()
-        _require(self._tag_header_done)
-        self.fp = source
-        return result
+        source = self.fp
+        self.fp = checked = Checked(source)
+        try:
+            result = super().begin()
+            _require(checked.done)
+            return result
+        finally:
+            # HTTPResponse.close flushes fp even when begin raises. Preserve the
+            # actual transport error and close the original stream normally.
+            self.fp = source
 
 
 class _TagHTTPConnection(urllib3.connection.HTTPSConnection):

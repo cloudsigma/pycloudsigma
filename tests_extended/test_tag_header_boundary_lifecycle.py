@@ -35,15 +35,12 @@ class ProductionConnectionLifecycleTests(unittest.TestCase):
                 fields['Transfer-Encoding'] = 'chunked'
                 data = framed(data)
             if fixture.status == 204:
-                if case not in ('absent204-normal', 'absent204-eof', 'absent204-cr', 'absent204-lf'):
-                    fields['Content-Length'] = '0'
+                fields['Content-Length'] = '0'
             if n == at:
                 if case in ('eof', 'cr', 'lf', 'absent204-eof', 'absent204-cr', 'absent204-lf'):
                     end = {'eof': b'', 'cr': b'\r', 'lf': b'\n'}[case.removeprefix('absent204-')]
                 if case.startswith('absent204-'):
                     del fields['Content-Length']
-                if case == 'malformed-header':
-                    data = b'BrokenHeader\r\n\r\n' + data
                 if case == 'missing-proof':
                     del fields['X-Request-ID']
                 if case == 'duplicate':
@@ -53,13 +50,19 @@ class ProductionConnectionLifecycleTests(unittest.TestCase):
                 if case == 'invalid-length':
                     fields['Content-Length'] = '00'
                 if case == 'nonzero-length':
-                    fields['Content-Length'] = '1'; data = b'x'
+                    fields['Content-Length'] = '1'
+                    data = b'x'
                 if case == 'transfer':
-                    del fields['Content-Length']; fields['Transfer-Encoding'] = 'chunked'; data = b'0\r\n\r\n'
+                    del fields['Content-Length']
+                    fields['Transfer-Encoding'] = 'chunked'
+                    data = b'0\r\n\r\n'
                 if case == 'mixed':
-                    fields['Transfer-Encoding'] = 'chunked'; data = b'0\r\n\r\n'
+                    fields['Transfer-Encoding'] = 'chunked'
+                    data = b'0\r\n\r\n'
                 if case == 'short-length':
-                    del fields['Transfer-Encoding']; fields['Content-Length'] = str(len(data)); data = data[:-1]
+                    self.assertNotIn('Transfer-Encoding', fields)
+                    self.assertEqual(fields['Content-Length'], str(len(data)))
+                    data = data[:-1]
                 if case == 'bad-chunk':
                     data = data[:4] + b'xx' + data[6:]
                 if case == 'truncated-chunk':
@@ -90,13 +93,16 @@ class ProductionConnectionLifecycleTests(unittest.TestCase):
         row = json.loads(output.splitlines()[-1])
         accepted = code == 0 and row['status'] == 'passed' and row['cleanup'].get('absence_confirmed') is True
         self.assertEqual(attempted_statuses[at - 1], {10: 204, 11: 404, 14: 200}[at])
+        # The CLI converts transport errors to failed receipts. A broken fixture
+        # (e.g. KeyError before getresponse) must never count as an expected refusal.
+        self.assertEqual(len(attempted_statuses), len(provider.calls))
+        self.assertEqual(len(parser_results), len(attempted_statuses))
         self.assertEqual(provider.calls.count('DELETE'), 1)
         self.assertEqual(provider.calls, contrast.SEQUENCE[:len(provider.calls)])
         self.assertLessEqual(len(provider.calls), len(contrast.SEQUENCE))
         if case in ('normal', 'absent204-normal'):
             self.assertTrue(accepted)
             self.assertEqual(provider.calls, contrast.SEQUENCE)
-            self.assertEqual(len(parser_results), len(attempted_statuses))
             self.assertTrue(all(result[0] == 'response' and not result[2]
                                 for result in parser_results))
         else:
@@ -106,6 +112,11 @@ class ProductionConnectionLifecycleTests(unittest.TestCase):
             self.assertFalse(row['cleanup'].get('absence_confirmed'))
             self.assertNotIn('delete_and_confirm_absence', row['checks'])
             self.assertTrue(parser_results)
+            if case in ('eof', 'cr', 'lf', 'absent204-eof', 'absent204-cr', 'absent204-lf',
+                        'malformed-header'):
+                self.assertEqual(parser_results[at - 1], ('error', 'OwnershipError'))
+            else:
+                self.assertEqual(parser_results[at - 1][:2], ('response', attempted_statuses[at - 1]))
 
     def test_two_controls_and_all_34_invalid_boundary_cases(self):
         positives = ((10, 'normal'), (10, 'absent204-normal'))
