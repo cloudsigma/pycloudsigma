@@ -93,6 +93,10 @@ paired reads. See [the exact contrast rules](qa-receipts.md#tag-only-absence-con
 Each extra GET uses a fresh session, the same Basic login, fixed NEXT URL,
 verified TLS, identity encoding, no environment, cookies, redirects or retries,
 and the same byte and timeout bounds. Inventory is held in memory only.
+A positive JSON response can use a checked length or a single strictly
+bounded HTTP/1.1 chunked stream. Only a valid `Vary` field-name list can
+span multiple header lines. Neither exception substitutes for a matching
+principal, complete inventory, empty 204 or explicit zero-length HTML 404.
 
 Missing, incomplete or unavailable pre-delete summaries disable this
 compatibility check; they do not cancel ordinary cleanup authorized by a

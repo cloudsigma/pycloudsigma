@@ -62,12 +62,32 @@ An empty `text/html; charset=utf-8` **tag** GET 404 can be a candidate only
 Require exactly zero bytes and an explicit `Content-Length: 0`; only case,
 optional horizontal whitespace and quoting of UTF-8 are normalized. No
 markup, whitespace body, extra parameters, ambiguous framing, duplicate
-headers, redirects, cookies, challenge, retry, exhausted rate or range
+authoritative fields, redirects, cookies, challenge, retry, exhausted rate or range
 signals. Require a stable API version and distinct request IDs. None of
 these headers proves absence. The SDK must raise its fresh typed 404 for
 that response, bound to the same authenticated detail URL as the last
 isolated 200 and DELETE. No exception for drives, convergence, pre-delete
 absence or a failed earlier step.
+
+For this contrast only, check the still-unread response in the Requests hook.
+Require matching field sets and exact values in the adapter and Requests.
+Only `Vary` can repeat: every line must be a nonempty comma-separated list
+of HTTP field-name tokens (horizontal whitespace around tokens is fine),
+combined in order with exactly `, ` by Requests. Reject empty members,
+wildcards, malformed names, or any other repeated field, even if identical.
+`Vary` affects caches, not authentication or ownership.
+
+Positive tag JSON (GET/PUT 200, POST 201, including the paired GETs) needs
+one canonical bounded decimal length matching the actual bytes, or just
+`Transfer-Encoding: chunked` (case-insensitive) and **no** length. Only
+identity content coding. For chunked, require the pinned adapter's original
+unread HTTP/1.1 stream, up to 4096 data chunks, 1–16 hexadecimal size digits,
+exact CRLF delimiters and the complete zero chunk and final blank line.
+No coding chains, trailers, extensions, early EOF or excess data within the
+entity; cap the combined payload at 1 MiB before SDK decoding. Discard the
+connection rather than reuse it. Never infer framing from already decoded
+bytes. The empty 204 permits no transfer coding and length absent or exactly
+zero; the HTML 404 always needs explicit zero and no transfer coding.
 
 - Only after an acknowledged create, matching owner and successful rename,
   compare direct and installed-SDK profile/summary pairs. Require the exact

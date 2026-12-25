@@ -120,7 +120,39 @@ def _error_body(value):
             _error_body(child)
 
 
-def _bounded_body(response):
+def _tag_chunks(raw):
+    # The pinned http.client and urllib3 decoders can discard a bad delimiter
+    # or accept EOF in the trailer section. Inspect the still-unread HTTP/1.1
+    # stream, not already dechunked bytes. Never reuse this connection.
+    from http.client import HTTPResponse
+    message = raw._original_response
+    _require(isinstance(message, HTTPResponse) and message is raw._fp
+             and raw.version == message.version == 11 and message.chunked
+             and raw.length_remaining is message.length is None
+             and raw.chunk_left is message.chunk_left is None)
+    stream = message.fp
+    data = bytearray()
+    try:
+        # Bound framing overhead as well as payload. No extensions or trailers.
+        count = 0
+        while True:
+            line = stream.readline(19)
+            _require(re.fullmatch(rb'[0-9A-Fa-f]{1,16}\r\n', line))
+            size = int(line[:-2], 16)
+            if size == 0:
+                _require(data and stream.read(2) == b'\r\n')
+                return bytes(data)
+            count += 1
+            _require(count <= 4096 and len(data) + size <= MAX_BYTES)
+            chunk = stream.read(size)
+            _require(len(chunk) == size and stream.read(2) == b'\r\n')
+            data.extend(chunk)
+    finally:
+        raw.close()
+        raw.release_conn()
+
+
+def _bounded_body(response, *, tag=False):
     headers = response.headers
     _require(headers.get('Content-Encoding', 'identity').lower() == 'identity')
     length = headers.get('Content-Length')
@@ -133,7 +165,11 @@ def _bounded_body(response):
     # The response hook runs before Session.send can consume even redirect
     # bodies. Replay only the bounded bytes to the installed SDK decoder.
     data = response._content
-    if data is False:
+    if tag and transfer is not None:
+        # This must also hold if a prior response disabled optional contrast.
+        _strict_headers(response)
+        data = _tag_chunks(response.raw)
+    elif data is False:
         data = response.raw.read(MAX_BYTES + 1)
     _require(isinstance(data, bytes) and len(data) <= MAX_BYTES
              and (length is None or int(length) == len(data)))
@@ -149,21 +185,48 @@ class _TagConflict(OwnershipError):
 def _strict_headers(response):
     # Requests merges repeated headers. Check the adapter's unmerged view too.
     headers = response.headers
-    raw = response.raw.headers
-    _require(type(response.status_code) is int and response.raw.status == response.status_code
+    adapter = response.raw
+    raw = adapter.headers
+    _require(type(response.status_code) is int and adapter.status == response.status_code
+             and adapter.tell() == 0 and adapter.chunked == ('Transfer-Encoding' in headers)
              and not response.history and not response.cookies
-             and {k.lower() for k in raw} == {k.lower() for k in headers}
-             and all(raw.getlist(k) == [v] for k, v in headers.items()))
+             and {k.lower() for k in raw} == {k.lower() for k in headers})
+    message = adapter._original_response
+    if message is not None:
+        _require(message is adapter._fp and message.status == adapter.status
+                 and not message.msg.defects and not message.msg.get_payload()
+                 and {k.lower() for k in message.msg} == {k.lower() for k in raw}
+                 and all(message.msg.get_all(k) == raw.getlist(k) for k in raw))
+    for key, value in headers.items():
+        fields = raw.getlist(key)
+        if key.lower() == 'vary':
+            # RFC 9110 field-name list, preserving exact Requests combination.
+            _require(fields and ', '.join(fields) == value)
+            for field in fields:
+                for name in field.split(','):
+                    token = name.strip(' \t')
+                    _require(token != '*' and re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", token))
+        else:
+            _require(fields == [value])
     if response.request.method != 'POST':  # _wire checks a supplied creation link.
         _require('Location' not in headers and 'Content-Location' not in headers)
     _require(not any(k in headers for k in (
         'Content-Range', 'Retry-After', 'Refresh',
-        'Set-Cookie', 'WWW-Authenticate', 'Proxy-Authenticate', 'Transfer-Encoding',
+        'Set-Cookie', 'WWW-Authenticate', 'Proxy-Authenticate', 'Trailer',
         'Link', 'Warning', 'X-Next-Page', 'X-Total-Count')))
     for key in ('RateLimit-Remaining', 'X-RateLimit-Remaining'):
         if key in headers:
             _require(re.fullmatch('[1-9][0-9]*', headers[key]))
-    _require(headers.get('Age', '0') == '0' and response._content is False)
+    _require(headers.get('Age', '0') == '0' and response._content is False
+             and not response._content_consumed)
+    if 'Transfer-Encoding' in headers:
+        _require(headers['Transfer-Encoding'].lower() == 'chunked' and 'Content-Length' not in headers
+                 and (response.request.method, response.status_code) in
+                 (('GET', 200), ('PUT', 200), ('POST', 201)))
+    elif response.status_code in (200, 201):
+        _require('Content-Length' in headers)
+    elif response.status_code == 204:
+        _require(headers.get('Content-Length', '0') == '0')
     if 'Content-Length' in headers:
         _require(re.fullmatch(r'0|[1-9][0-9]*', headers['Content-Length']))
     for key in ('X-API-Version', 'X-Request-ID'):
@@ -314,11 +377,11 @@ class _TagProof:
 
             def inspect(response, **kwargs):
                 self.observe(response)
-                _require(response.status_code == 200 and 'Content-Length' in response.headers
+                _require(response.status_code == 200
                          and re.fullmatch(r'application/json(?:[ \t]*;[ \t]*charset[ \t]*=[ \t]*'
                                           r'(?:utf-8|"utf-8"))?', response.headers.get('Content-Type', ''),
                                           re.IGNORECASE | re.ASCII))
-                data = _bounded_body(response)
+                data = _bounded_body(response, tag=True)
                 session.doc = json.loads(data.decode('utf-8'), object_pairs_hook=_unique,
                                          parse_float=_finite, parse_constant=_finite)
 
@@ -474,10 +537,10 @@ class _CleanupEvidence:
             except (OwnershipError, AttributeError):
                 self.tags.eligible = False
         if self.phase is None:
-            return _wire(response, **kwargs)
+            return _wire(response, tag=self.tags is not None, **kwargs)
         self.phase = self.responses.get(self.phase, self.phase)
         self.status = response.status_code
-        _wire(response, evidence=self, **kwargs)
+        _wire(response, evidence=self, tag=self.tags is not None, **kwargs)
         self.reason = 'sdk'
         if self.phase == 'delete_response':
             self.delete_status = self.status
@@ -496,10 +559,10 @@ class _CleanupEvidence:
         return result
 
 
-def _wire(response, *, evidence=None, **kwargs):
+def _wire(response, *, evidence=None, tag=False, **kwargs):
     reason = 'framing'
     try:
-        data = _bounded_body(response)
+        data = _bounded_body(response, tag=tag)
         reason = 'headers'
         method, status = response.request.method, response.status_code
         absent = status == 404 and method == 'GET'
