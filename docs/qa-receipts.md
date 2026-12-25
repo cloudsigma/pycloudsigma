@@ -46,13 +46,46 @@ predicate, never the rejected data.
   check reports an ownership read, **one** SDK DELETE with an empty HTTP 204
   and a subsequent singleton GET returning HTTP 404. The CLI rejects ambiguous
   404 evidence, including an extant object or a conflicting error category.
-  It accepts an empty body, `{}`, a single `notexist` error (including a
-  singleton list or error wrapper), or a sole `error` string meaning “not
-  found” (case-insensitive, optional final period). The public receipt is
+  Ordinary absence allows an empty body (no type or JSON), `{}`, a single
+  `notexist` error (including a singleton list or error wrapper), or a sole
+  `error` string meaning “not found” (case-insensitive, optional final period).
+  The public receipt is
   not independent proof of the wire response or account. `absent` on the
   pre-DELETE GET is an idempotent cleanup result, not a successful CRUD test. It fails
   the scenario without issuing DELETE or starting the next scenario. A failed
   earlier operation remains a failure even if cleanup later succeeded.
+
+## Tag-only absence contrast
+
+An empty `text/html; charset=utf-8` **tag** GET 404 can be a candidate only
+**after** the single SDK DELETE returned normally with a validated empty 204.
+Require exactly zero bytes and an explicit `Content-Length: 0`; only case,
+optional horizontal whitespace and quoting of UTF-8 are normalized. No
+markup, whitespace body, extra parameters, ambiguous framing, duplicate
+headers, redirects, cookies, challenge, retry, exhausted rate or range
+signals. Require a stable API version and distinct request IDs. None of
+these headers proves absence. The SDK must raise its fresh typed 404 for
+that response, bound to the same authenticated detail URL as the last
+isolated 200 and DELETE. No exception for drives, convergence, pre-delete
+absence or a failed earlier step.
+
+- Only after an acknowledged create, matching owner and successful rename,
+  compare direct and installed-SDK profile/summary pairs. Require the exact
+  configured email and canonical owner UUID in both profiles. A complete
+  summary is one unfiltered page with integer offset zero, limit 100,
+  `total_count` equal to the row count within that limit and no continuation.
+  Check strict bounded JSON, canonical unique identities and links, unique
+  names, exact short or full tag rows and matching views. Never follow links.
+- Before DELETE, require the acknowledged UUID with only its renamed marker,
+  not the original. Recheck ownership and empty associations with a fresh
+  detail GET **after** the summary reads. Missing pre-evidence denies the
+  HTML path, not independently authorized cleanup or ordinary JSON proof.
+- After the candidate, require a second matching pair for that principal,
+  with **exactly** the acknowledged row removed, neither invocation name
+  present and all unrelated rows unchanged (row order is immaterial).
+  Otherwise fail, retain receipts, stop before the next scenario and review
+  privately. Never resend DELETE. These reads are not atomic and cannot
+  independently establish the intended account or reconstruct a past run.
 
 ## Failure-only cleanup evidence
 
@@ -73,8 +106,10 @@ operation, not a request log. Each poll starts with no observed status.
 - `reason` identifies the check reached: `no_response` (no hook observation),
   `framing` (including stream read), `headers`, `status`, `body`, `mime`,
   `absence_shape`, `sdk` (after wire checks, including typed HTTP errors),
-  `ownership_or_isolation`, `already_absent` or `not_converged`. These are
-  diagnostics, not a root-cause determination or a reason to retry.
+  `ownership_or_isolation`, `already_absent`, `not_converged` or `inventory`
+  (corroboration failed; any reported 404 remains the detail status, not an
+  inventory status). These are diagnostics, not a root-cause determination
+  or a reason to retry.
 
 Missing evidence is unknown. In particular, a conflict before cleanup may
 prevent any cleanup read. Never infer a response from an earlier attempt or
