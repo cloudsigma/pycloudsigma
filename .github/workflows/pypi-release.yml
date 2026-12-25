@@ -1,0 +1,138 @@
+name: Final SDK PyPI release
+on:
+  push:
+    branches: [master]
+    paths: [releases/pypi/final.json]
+  workflow_dispatch:
+    inputs:
+      verify_only:
+        description: Rehearse verification only; never publish
+        required: true
+        type: boolean
+        default: true
+permissions: {}
+concurrency:
+  group: final-pypi-${{ github.repository }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: >-
+      github.repository == 'cloudsigma/pycloudsigma' && github.repository_id == '10505964' &&
+      github.ref == 'refs/heads/master' && github.ref_protected && github.run_attempt == '1' &&
+      github.actor_id == '8023624' && github.actor == 'rjcloudsigma' &&
+      github.triggering_actor == 'rjcloudsigma' && github.workflow_sha == github.sha &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.verify_only))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {contents: read}
+    outputs:
+      manifest_digest: ${{ steps.digest.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify release and exact manifest against protected master
+        id: digest
+        env:
+          VERIFY_ONLY: ${{ inputs.verify_only }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$GITHUB_WORKFLOW_SHA" = "$GITHUB_SHA"
+          if [[ $GITHUB_EVENT_NAME == workflow_dispatch && ! -e releases/pypi/final.json ]]; then
+            python3 -I -S -B ci/test_release_pypi.py
+            echo 'No release manifest. Only offline controls ran; no release was qualified.'
+            exit 0
+          fi
+          python3 -I -S -B ci/release_pypi.py verify releases/pypi/final.json
+          echo "sha256=$(sha256sum releases/pypi/final.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+  publish:
+    needs: verify
+    if: >-
+      github.event_name == 'push' && github.repository == 'cloudsigma/pycloudsigma' &&
+      github.repository_id == '10505964' && github.ref == 'refs/heads/master' &&
+      github.ref_protected && github.run_attempt == '1' && github.workflow_sha == github.sha &&
+      github.actor_id == '8023624' && github.actor == 'rjcloudsigma' &&
+      github.triggering_actor == 'rjcloudsigma' && needs.verify.outputs.manifest_digest != ''
+    environment: pypi
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {id-token: write}
+    steps:
+      - name: Recheck exact source and original release files after approval
+        env:
+          VERIFY_DIGEST: ${{ needs.verify.outputs.manifest_digest }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -I -S -B - <<'PY'
+          import hashlib, http.client, os, re
+          from pathlib import Path
+          sha = os.environ['GITHUB_SHA']
+          assert re.fullmatch('[0-9a-f]{40}', sha) and sha == os.environ['GITHUB_WORKFLOW_SHA']
+          dest = Path(os.environ['RUNNER_TEMP']) / 'release-check'
+          dest.mkdir(mode=0o700)
+          for path, pin in [('ci/release_pypi.py', 'f5aea14eb3f588e4f6b19b1e39e8d321415d071cc49787fa1d0db966e4b869c5'),
+                            ('releases/pypi/final.json', os.environ['VERIFY_DIGEST'])]:
+              conn = http.client.HTTPSConnection('raw.githubusercontent.com', timeout=15)
+              conn.request('GET', '/cloudsigma/pycloudsigma/' + sha + '/' + path,
+                           headers={'Accept-Encoding': 'identity', 'User-Agent': 'cloudsigma-release'})
+              reply = conn.getresponse()
+              assert reply.status == 200 and not reply.getheader('Location')
+              data = reply.read(65537)
+              conn.close()
+              assert 0 < len(data) <= 65536 and reply.getheader('Content-Encoding') in (None, 'identity')
+              assert reply.getheader('Content-Length') in (None, str(len(data)))
+              assert hashlib.sha256(data).hexdigest() == pin
+              with (dest / Path(path).name).open('xb') as f:
+                  f.write(data)
+          PY
+          root="$RUNNER_TEMP/release-check"
+          python3 -I -S -B "$root/release_pypi.py" split "$root/final.json" "$GITHUB_WORKSPACE/release-assets"
+      - name: Publish verified wheel
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
+        with:
+          packages-dir: release-assets/wheel
+          attestations: true
+          verbose: false
+          skip-existing: false
+      - name: Require exact wheel-only state and rehash the sdist
+        env:
+          VERIFY_DIGEST: ${{ needs.verify.outputs.manifest_digest }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/release-check"
+          test "$(sha256sum "$root/release_pypi.py" | cut -d' ' -f1)" = 'f5aea14eb3f588e4f6b19b1e39e8d321415d071cc49787fa1d0db966e4b869c5'
+          test "$(sha256sum "$root/final.json" | cut -d' ' -f1)" = "$VERIFY_DIGEST"
+          python3 -I -S -B "$root/release_pypi.py" wheel "$root/final.json" "$GITHUB_WORKSPACE/release-assets"
+      - name: Publish verified source distribution
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
+        with:
+          packages-dir: release-assets/sdist
+          attestations: true
+          verbose: false
+          skip-existing: false
+  reconcile:
+    needs: [verify, publish]
+    if: always() && needs.verify.result == 'success' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Independent read-only index reconciliation
+        env:
+          VERIFY_DIGEST: ${{ needs.verify.outputs.manifest_digest }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$VERIFY_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          base="https://raw.githubusercontent.com/cloudsigma/pycloudsigma/$GITHUB_SHA"
+          root=$(mktemp -d "$RUNNER_TEMP/reconcile.XXXXXXXX")
+          for file in ci/release_pypi.py releases/pypi/final.json; do
+            curl -q --fail --silent --show-error --proto '=https' --noproxy '*' --max-time 20 --max-filesize 65536 \
+              "$base/$file" -o "$root/${file##*/}"
+          done
+          test "$(sha256sum "$root/release_pypi.py" | cut -d' ' -f1)" = 'f5aea14eb3f588e4f6b19b1e39e8d321415d071cc49787fa1d0db966e4b869c5'
+          test "$(sha256sum "$root/final.json" | cut -d' ' -f1)" = "$VERIFY_DIGEST"
+          python3 -I -S -B "$root/release_pypi.py" complete "$root/final.json"
