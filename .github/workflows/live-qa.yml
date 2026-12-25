@@ -17,6 +17,7 @@ permissions:
 
 jobs:
   read-only-smoke:
+    environment: next-qa
     if: github.ref == 'refs/heads/master' && github.repository == 'cloudsigma/pycloudsigma'
     name: Read-only next QA smoke
     runs-on: ubuntu-24.04
@@ -39,8 +40,8 @@ jobs:
       - name: Run authenticated read-only smoke checks
         id: smoke
         env:
-          CLOUDSIGMA_QA_USERNAME: ${{ secrets.CLOUDSIGMA_QA_USERNAME }}
-          CLOUDSIGMA_QA_PASSWORD: ${{ secrets.CLOUDSIGMA_QA_PASSWORD }}
+          CLOUDSIGMA_QA_USERNAME: ${{ secrets.NEXT_QA_USERNAME }}
+          CLOUDSIGMA_QA_PASSWORD: ${{ secrets.NEXT_QA_PASSWORD }}
           CLOUDSIGMA_QA_ENDPOINT: https://next.cloudsigma.com/api/2.0/
         run: |
           set -o pipefail
@@ -57,8 +58,8 @@ jobs:
       - name: Probe required read routes
         id: probe
         env:
-          CLOUDSIGMA_QA_USERNAME: ${{ secrets.CLOUDSIGMA_QA_USERNAME }}
-          CLOUDSIGMA_QA_PASSWORD: ${{ secrets.CLOUDSIGMA_QA_PASSWORD }}
+          CLOUDSIGMA_QA_USERNAME: ${{ secrets.NEXT_QA_USERNAME }}
+          CLOUDSIGMA_QA_PASSWORD: ${{ secrets.NEXT_QA_PASSWORD }}
           CLOUDSIGMA_QA_ENDPOINT: https://next.cloudsigma.com/api/2.0/
         run: |
           mkdir -p outputs
@@ -74,6 +75,7 @@ jobs:
           if-no-files-found: error
 
   owned-resource-lifecycle:
+    environment: next-qa
     name: Owned-resource CRUD lifecycle
     needs: read-only-smoke
     runs-on: ubuntu-24.04
@@ -95,8 +97,8 @@ jobs:
         env:
           CLOUDSIGMA_QA_ALLOW_MUTATIONS: 'true'
           CLOUDSIGMA_QA_SCENARIOS: tags,drive
-          CLOUDSIGMA_QA_USERNAME: ${{ secrets.CLOUDSIGMA_QA_USERNAME }}
-          CLOUDSIGMA_QA_PASSWORD: ${{ secrets.CLOUDSIGMA_QA_PASSWORD }}
+          CLOUDSIGMA_QA_USERNAME: ${{ secrets.NEXT_QA_USERNAME }}
+          CLOUDSIGMA_QA_PASSWORD: ${{ secrets.NEXT_QA_PASSWORD }}
           CLOUDSIGMA_QA_ENDPOINT: https://next.cloudsigma.com/api/2.0/
         run: |
           set -o pipefail
