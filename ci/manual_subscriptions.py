@@ -82,7 +82,7 @@ def main(args):
         reserve()  # No credentials or requests without a matching, independent reservation.
     ceiling = getpass.getpass('Owner EUR ceiling for this one request: ') if args[0] == 'quote' else None
     if ceiling is not None:
-        money(ceiling)
+        need(money(ceiling) >= money(str(CAMPAIGN.prices[sku])))
     auth = getpass.getpass('QA login: '), getpass.getpass('QA password: ')
     need(all(auth) and ':' not in auth[0])
     api = Next(auth, account)
@@ -112,7 +112,8 @@ def main(args):
         states, result = approved_step(api, directory, sku, confirm=approve, reserve=reserve,
                                        accepted=activation_budget)
     else:
-        states, result = run(api, project, directory, sku=sku, ceiling=ceiling,
+        states, result = run(api, project, directory, sku=sku,
+                             ceiling=str(CAMPAIGN.prices[sku]),
                              display=lambda key, price, end: print(key, 'EUR', price, 'end', end))
     for key, value in states.items():
         print(key, value)

@@ -151,6 +151,60 @@ class SubscriptionQA(unittest.TestCase):
         with patch('os.isatty', return_value=False), self.assertRaises(Hold):
             manual()
 
+    def test_cli_quote_lower_or_invalid_ceiling_rejected_before_credentials_or_network(self):
+        for supplied in ('0.0000', 'not-a-price'):
+            with self.subTest(supplied='valid-low' if supplied[0].isdigit() else 'invalid'):
+                events = []
+                def secret(prompt):
+                    events.append(prompt)
+                    return supplied if 'ceiling' in prompt else ACCOUNT
+                with patch.object(manual_subscriptions, 'private_pin', return_value=ACCOUNT), \
+                     patch('builtins.input', return_value='NEXT'), \
+                     patch('getpass.getpass', side_effect=secret), \
+                     patch.object(once, 'run') as run, \
+                     patch('ci.subscription_sdk.Next') as next_api:
+                    with self.assertRaises(Hold):
+                        manual_subscriptions.main(['quote', S])
+                self.assertEqual(events, ['Independent QA account UUID: ',
+                                           'Owner EUR ceiling for this one request: '])
+                run.assert_not_called()
+                next_api.assert_not_called()
+                self.assertFalse(self.p.calls or self.p.quotes or self.p.buys)
+
+    def test_cli_quote_exact_private_ceiling_sends_canonical_only(self):
+        self._cli_quote_canonical('0.0001')
+
+    def test_cli_quote_higher_private_ceiling_sends_canonical_only(self):
+        self._cli_quote_canonical('9.99')
+
+    def _cli_quote_canonical(self, entered):
+        from ci.subscription_campaign import CAMPAIGN
+        from contextlib import redirect_stdout
+        from io import StringIO
+        prompts = []
+        def secret(prompt):
+            prompts.append(prompt)
+            return {'Independent QA account UUID: ': ACCOUNT,
+                    'Owner EUR ceiling for this one request: ': entered,
+                    'QA login: ': 'synthetic', 'QA password: ': 'fake'}[prompt]
+        with patch.object(manual_subscriptions, 'private_pin', return_value=ACCOUNT), \
+             patch('builtins.input', return_value='NEXT'), \
+             patch('getpass.getpass', side_effect=secret), \
+             patch.object(once, 'run', return_value=({}, 'quoted')) as run, \
+             patch('ci.subscription_sdk.Next') as next_api, redirect_stdout(StringIO()) as output:
+            self.assertEqual(manual_subscriptions.main(['quote', S]), 0)
+        self.assertEqual(prompts, ['Independent QA account UUID: ',
+                                   'Owner EUR ceiling for this one request: ',
+                                   'QA login: ', 'QA password: '])
+        self.assertEqual(run.call_args.kwargs['ceiling'], str(CAMPAIGN.prices[S]))
+        self.assertNotIn('Owner EUR ceiling', output.getvalue())
+        if entered != str(CAMPAIGN.prices[S]):
+            self.assertNotIn(entered, output.getvalue())
+            self.assertNotIn(entered, repr(run.call_args))
+        self.assertEqual(run.call_args.kwargs['sku'], S)
+        self.assertFalse(self.p.calls or self.p.quotes or self.p.buys)
+        next_api.assert_called_once()
+
     def test_all_present_zero_spend(self):
         for sku in SKUS:
             self.p.add(sku)
