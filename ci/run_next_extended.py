@@ -44,6 +44,23 @@ KINDS = {
     "servers": resource.Server,
     "snapshots": resource.Snapshot,
 }
+SCHEDULER_FIELDS = {
+    "type": "snapshot",
+    "enable_backup_policy_notifications": False,
+    "enable_retention_policy_notifications": False,
+    "is_default": False,
+    "is_enabled": False,
+    "manual_incremental_backup": "",
+    "retention_policy": {"name": "Keep 3 Weeks", "rules": [{"period": "weeks", "quantity": 3}]},
+    "incremental_backup": {
+        "day_of_week": ["mon", "tue", "wed", "thu", "fri"],
+        "day_of_month": "*", "month": "*", "hour": "3", "minute": "0",
+        "repeat": {"hour": "", "minute": ""},
+        "start_time": {"hour": 12, "minute": 0},
+        "end_time": {"hour": 11, "minute": 45},
+    },
+    "user_timezone": "Etc/UTC",
+}
 PAGES = {**KINDS, "locations": resource.Locations, "virtual_routers": VirtualRouter}
 # A literal allowlist, not discovery. No detail, pagination links or router targets.
 PLAN = (
@@ -324,11 +341,16 @@ def shape(value):
     return type(value)
 
 
+def workflow_path(mode):
+    name = "next-scheduler" if mode == "scheduler" else "next-extended"
+    return f".github/workflows/{name}.yml"
+
+
 def selection(env, *, check_age=True):
     require(env["GITHUB_REPOSITORY"] == REPO and env["GITHUB_REF"] == MASTER)
     require(
         env["GITHUB_WORKFLOW_REF"]
-        == f"{REPO}/.github/workflows/next-extended.yml@{MASTER}"
+        == f"{REPO}/{workflow_path(env['NEXT_SCENARIO'])}@{MASTER}"
     )
     event = env["GITHUB_EVENT_NAME"]
     mode = env["NEXT_SCENARIO"]
@@ -336,7 +358,7 @@ def selection(env, *, check_age=True):
     if mode == "reads":
         require(env["NEXT_ACK"] == "false")
     else:
-        require(mode in ("snapshot", "server", "acl") and event == "workflow_dispatch")
+        require(mode in ("snapshot", "server", "acl", "scheduler") and event == "workflow_dispatch")
         require(env["NEXT_ACK"] == "true" and env["GITHUB_RUN_ATTEMPT"] == "1")
         operator(env)
         if check_age:
@@ -347,7 +369,7 @@ def selection(env, *, check_age=True):
 def dispatch(env):
     # Separate metadata-only step: the read token is never given to a NEXT
     # request, and the QA credentials are not in this step's environment.
-    require(selection(env, check_age=False) in ("server", "snapshot", "acl"))
+    require(selection(env, check_age=False) in ("server", "snapshot", "acl", "scheduler"))
     run_id = env["GITHUB_RUN_ID"]
     require(run_id.isascii() and run_id.isdigit() and 0 < len(run_id) <= 20)
     require(env["GH_TOKEN"])
@@ -376,7 +398,7 @@ def dispatch(env):
     require(row["event"] == "workflow_dispatch" and row["head_branch"] == "master")
     require(
         row["head_sha"] == env["GITHUB_SHA"]
-        and row["path"] == ".github/workflows/next-extended.yml"
+        and row["path"] == workflow_path(env["NEXT_SCENARIO"])
     )
     for who in (row["actor"], row["triggering_actor"]):
         require(
@@ -447,6 +469,8 @@ class Guard(requests.Session):
         self.data = None
         self.used = False
         self.wire = None
+        self.capture_stage = "pre_transport"
+        self.capture_status = None
 
     def check_request(self, request, options):
         require(not self.used and not self.trust_env and options.get("verify") is True)
@@ -484,37 +508,65 @@ class Guard(requests.Session):
         # even with allow_redirects=False. Go straight to the no-retry adapter.
         end = min(self.run.end(), time.monotonic() + REQUEST_SECONDS)
         with deadline(end):
-            response = self.get_adapter(self.url).send(
-                request, stream=True, timeout=TIMEOUT, verify=True, proxies={}
-            )
+            self.capture_stage = "transport"
+            try:
+                response = self.get_adapter(self.url).send(
+                    request, stream=True, timeout=TIMEOUT, verify=True, proxies={}
+                )
+            except Exception:
+                if self.kind == "acls":
+                    self.run.halted = True
+                raise
             try:
                 with response:
+                    self.capture_stage = "response_received"
+                    status = response.status_code
+                    self.capture_status = status if type(status) is int else None
+                    self.capture_stage = "framing"
                     self.capture(response)
+                    self.capture_stage = "captured"
                 self.wire = response
             except Exception:
+                if self.capture_stage not in (
+                    "framing", "utf8", "mime", "json_shape", "json_parse",
+                    "absence_shape", "empty_body",
+                ):
+                    self.capture_stage = "response_rejected"
                 self.run.halted = True
                 raise Stop() from None
         return response
 
     def capture(self, response):
         headers = response.headers
+        self.capture_stage = "framing"
         data = bounded(response.raw, headers, decode_content=False)
+        self.capture_stage = "utf8"
         text = data.decode("utf-8", errors="strict")
         status = response.status_code
+        self.capture_stage = "mime"
         mime = headers.get("Content-Type", "").partition(";")[0].strip().lower()
         if status == 204:
             require(not data)
         elif 200 <= status < 300:
             require(mime == "application/json")
+            self.capture_stage = "json_shape"
             raw = decode(text)
             self.data = singleton(raw) if self.single else raw
         elif status == 404:
+            if not data:
+                self.capture_stage = "empty_body"
+                require(False)
             # Both GETs must independently prove absence before custody ends.
-            require(data and mime == "application/json")
-            absence_error(decode(text))
+            require(mime == "application/json")
+            self.capture_stage = "json_parse"
+            raw = decode(text)
+            self.capture_stage = "absence_shape"
+            absence_error(raw)
             self.data = ABSENT
         elif status >= 400 and data and mime == "application/json":
+            self.capture_stage = "json_parse"
             decode(text)
+        self.capture_stage = "captured"
         response.encoding = "utf-8"
         response._content, response._content_consumed = data, True
 
@@ -538,15 +590,16 @@ class Run:
         if self.calls:
             self.wait(0.65)
         require(not self.halted and self.calls < (LIMIT if self.cleaning else 44))
-        require(self.cleaning or not self.cancelled)
+        require(not self.cancelled or (self.cleaning and self.mode != "scheduler"))
         require(time.monotonic() < self.end())
         if method != "GET":
-            allowed = {"server": ("servers",), "snapshot": ("drives", "snapshots"), "acl": ("acls",)}
+            allowed = {"server": ("servers",), "snapshot": ("drives", "snapshots"),
+                       "acl": ("acls",), "scheduler": ("backupschedulers",)}
             require(kind in allowed.get(self.mode, ()))
             require(method in (("DELETE",) if self.cleaning else ("POST", "PUT")))
             require((kind, method) not in self.writes)
             require(self.principal is not None and self.owner == self.principal)
-            if not self.cleaning:
+            if not self.cleaning or self.mode == "scheduler":
                 require(
                     time.time() < self.expires
                     and time.monotonic() < self.authorization_end
@@ -562,7 +615,10 @@ class Run:
             "delete": "DELETE",
         }.get(action, "GET")
         kind = path.partition("/")[0]
-        if kind == "acls":
+        if kind == "backupschedulers":
+            require(self.mode == "scheduler" and isinstance(self, SchedulerLifecycle))
+            self.check_scheduler_call(cls, path, sdk, action, key, data, query)
+        elif kind == "acls":
             require(self.mode == "acl" and self.owner is not None)
             require(cls is resource.Acls)
             require(action in ("get", "create", "update", "delete"))
@@ -572,21 +628,21 @@ class Run:
                 require(self.owned.get("acls") == key)
             else:
                 require("acls" not in self.owned)
-        elif key is not None:
-            require(path == kind + "/" + identity(key) + "/")
+            if method != "GET":
+                require(sdk and cls is resource.Acls and not query)
+                require((key is None) == (method == "POST"))
+                if method in ("POST", "PUT"):
+                    expected = dict(meta={}, grantees=[], rules=[], tags=[])
+                    expected["name"] = self.names["acls"][0 if method == "POST" else -1]
+                    require(data == expected)
         else:
-            require(path in {p[0] for p in PLAN})
-        if method != "GET":
-            expected_cls = resource.Acls if kind == "acls" else KINDS[kind]
-            require(sdk and cls is expected_cls and not query)
-            require((key is None) == (method == "POST"))
-            if kind == "acls" and method in ("POST", "PUT"):
-                expected = dict(meta={}, grantees=[], rules=[], tags=[])
-                if method == "POST":
-                    expected["name"] = self.names["acls"][0]
-                else:
-                    expected["name"] = self.names["acls"][-1]
-                require(data == expected)
+            if key is not None:
+                require(path == kind + "/" + identity(key) + "/")
+            else:
+                require(path in {p[0] for p in PLAN})
+            if method != "GET":
+                require(sdk and cls is KINDS[kind] and not query)
+                require((key is None) == (method == "POST"))
         url = requests.Request(method, BASE + path, params=query).prepare().url
         body = {"objects": [data]} if action == "create" else data
         single = key is not None or method == "POST" or path == "profile/"
@@ -630,6 +686,24 @@ class Run:
                 error = exc
             wire = session.wire
             if wire is None:
+                if self.mode == "acl":
+                    self.halted = True
+                stage = session.capture_stage
+                if stage not in (
+                    "pre_transport", "transport", "response_received", "framing",
+                    "utf8", "mime", "json_parse", "absence_shape", "empty_body",
+                    "json_shape",
+                ):
+                    stage = "response_rejected"
+                status = session.capture_status
+                if type(status) is not int or not 100 <= status <= 599:
+                    status = None
+                self.emit(
+                    "capture_rejected", stage=stage, status=status,
+                    kind=kind if kind in ("profile", "acls", "drives", "servers", "snapshots", "locations", "virtual_routers", "logs", "backupschedulers") else "other",
+                    method=method if method in ("GET", "POST", "PUT", "DELETE") else "other",
+                    sdk=bool(sdk),
+                )
                 self.emit("no_response", kind=kind, method=method, sdk=sdk)
                 raise Stop()
             try:
@@ -1078,8 +1152,156 @@ class Lifecycle(Run):
         return ok
 
 
+class SchedulerLifecycle(Lifecycle):
+    """Only a disabled local policy, on a freshly rechecked empty account."""
+
+    kind = "backupschedulers"
+
+    def check_scheduler_call(self, cls, path, sdk, action, key, data, query):
+        require(not self.halted and not self.cancelled and query is None)
+        require(self.principal is not None and self.owner == self.principal)
+        require(cls is resource.BackupScheduler and self.kind in self.pending)
+        require(action in ("create_definition", "get", "update", "delete"))
+        if action == "create_definition":
+            require(key is None and path == self.kind + "/" and not self.owned)
+        else:
+            require(path == f"{self.kind}/{identity(key)}/" and self.owned.get(self.kind) == key)
+        if action == "get":
+            require(data is None)
+            return
+        require(sdk and self.cleaning == (action == "delete"))
+        if action == "delete":
+            require(data is None)
+        else:
+            expected = dict(SCHEDULER_FIELDS, name=self.names[self.kind][-1])
+            require(encode(data) == encode(expected))
+        # Last provider observation before every write, never cached across calls.
+        self.empty_drives()
+
+    def empty_drives(self):
+        for sdk in (False, True):
+            code, page = self.call(resource.Drive, "drives/", sdk, action="list_raw",
+                                   query={"limit": 1, "offset": 0})
+            require(code == 200 and isinstance(page, dict) and set(page) == {"meta", "objects"})
+            meta = page["meta"]
+            require(isinstance(meta, dict) and page["objects"] == [])
+            require(set(meta) <= {"limit", "offset", "total_count", "next", "previous"})
+            require(meta.get("next") is None and meta.get("previous") is None)
+            for key, expected in (("limit", 1), ("offset", 0), ("total_count", 0)):
+                require(type(meta.get(key)) is int and meta[key] == expected)
+        self.emit("empty_inventory_verified", kind="drives")
+
+    def validate_scheduler(self, obj, key):
+        require(isinstance(obj, dict) and identity(obj["uuid"]) == key)
+        require(obj["name"] == self.names[self.kind][-1])
+        require(obj["resource_uri"] == f"/api/2.0/{self.kind}/{key}/")
+        reference(obj["owner"], "user", self.owner)
+        require(obj["tags"] == [] and obj["grantees"] == [] and obj["remote_location"] == "")
+        for field, expected in SCHEDULER_FIELDS.items():
+            require(encode(obj[field]) == encode(expected))
+        allowed = set(SCHEDULER_FIELDS) | {
+            "name", "uuid", "resource_uri", "owner", "tags", "grantees", "meta",
+            "initial_backup", "permissions", "orchestrator_timezone", "remote_location",
+        }
+        require(set(obj) <= allowed)
+        require(obj.get("meta", {}) == {} and obj.get("permissions", []) == [])
+        require(obj.get("orchestrator_timezone", "") == "")
+        # The documented local response can project the default initial window.
+        window = {"day_of_week": ["*"], "start_time": {"hour": 12, "minute": 0},
+                  "end_time": {"hour": 11, "minute": 45}}
+        require(encode(obj.get("initial_backup", {})) in (encode({}), encode(window)))
+
+    def detail_pair(self, key, *, absent=False):
+        values = []
+        for sdk in (False, True):
+            code, obj = self.call(resource.BackupScheduler, f"{self.kind}/{key}/", sdk, key=key)
+            if absent:
+                require(code == 404 and obj is ABSENT)
+            else:
+                require(code == 200)
+                self.validate_scheduler(obj, key)
+                values.append(encode(obj))
+        require(absent or values[0] == values[1])
+
+    def exercise(self):
+        require(self.mode == "scheduler" and selection(os.environ) == self.mode)
+        self.principal = identity(os.environ.pop("CLOUDSIGMA_QA_ACCOUNT_UUID"))
+        self.expires = approval(os.environ)
+        self.authorization_end = time.monotonic() + (self.expires - time.time())
+        for sdk in (False, True):
+            code, profile = self.call(resource.Profile, "profile/", sdk)
+            require(code == 200 and identity(profile["uuid"]) == self.principal)
+            if "owner" in profile:
+                reference(profile["owner"], "user", self.principal)
+        self.owner = self.principal
+        self.emit("profile_verified")
+        marker = "pycloudsigma-qa-" + secrets.token_hex(16)
+        self.names[self.kind] = [marker]
+        self.emit("create_intent", kind=self.kind, marker=marker)
+        self.pending.add(self.kind)
+        try:
+            code, obj = self.call(resource.BackupScheduler, self.kind + "/", True,
+                                  action="create_definition", data=dict(SCHEDULER_FIELDS, name=marker))
+        finally:
+            if (self.kind, "POST") not in self.writes:
+                self.pending.discard(self.kind)
+                self.emit("create_not_sent", kind=self.kind)
+        require(code == 201 and obj["name"] == marker)
+        key = identity(obj["uuid"])
+        try:
+            self.validate_scheduler(obj, key)
+        except Exception:
+            self.recovery_hint(self.kind, obj)
+            raise
+        self.owned[self.kind] = key
+        self.emit("acknowledged", kind=self.kind, fingerprint=hashlib.sha256(key.encode("ascii")).hexdigest())
+        self.detail_pair(key)
+        self.emit("isolated", kind=self.kind)
+        self.detail_pair(key)
+        name = marker + "-updated"
+        self.names[self.kind].append(name)
+        self.emit("rename_intent", kind=self.kind, marker=name)
+        code, obj = self.call(resource.BackupScheduler, f"{self.kind}/{key}/", True, action="update",
+                              key=key, data=dict(SCHEDULER_FIELDS, name=name))
+        require(code == 200)
+        self.validate_scheduler(obj, key)
+        self.detail_pair(key)
+        self.emit("rename_verified", kind=self.kind)
+
+    def lifecycle(self):
+        passed = False
+        cleanup_errors = []
+        try:
+            self.exercise()
+            passed = True
+            # Never use a later clean response to erase an earlier conflict.
+            self.cleaning = True
+            key = self.owned[self.kind]
+            self.detail_pair(key)
+            self.emit("delete_intent", kind=self.kind)
+            code, _ = self.call(resource.BackupScheduler, f"{self.kind}/{key}/", True,
+                                action="delete", key=key)
+            require(code == 204)
+            self.detail_pair(key, absent=True)
+            self.emit("absence_confirmed", kind=self.kind, direct=404, sdk=404)
+            del self.owned[self.kind]
+            self.pending.remove(self.kind)
+        except Exception:
+            self.halted = True
+            if passed:
+                cleanup_errors.append(self.kind)
+                self.emit("cleanup_failed", kind=self.kind)
+            else:
+                self.emit("exercise_failed")
+        ok = passed and not (self.cancelled or self.halted or self.pending or cleanup_errors)
+        self.emit("summary", passed=ok, exercise_passed=passed, cleanup_errors=cleanup_errors,
+                  manual_review_required=sorted(self.pending), calls=self.calls)
+        return ok
+
+
 def runner_for(mode, auth, emit):
-    return (LiveRun if mode == "reads" else Lifecycle)(auth, mode, emit)
+    cls = LiveRun if mode == "reads" else SchedulerLifecycle if mode == "scheduler" else Lifecycle
+    return cls(auth, mode, emit)
 
 
 def main():
