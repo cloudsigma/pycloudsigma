@@ -272,3 +272,21 @@ These are two live lifecycle scenarios, not complete API certification. Expand
 with separate scenarios tied to the maintained contract matrix, each declaring
 its required capabilities, bounded resource cost, ownership evidence, success
 assertions and cleanup. Unsupported location features stay explicit gaps.
+
+### Rejected response evidence
+
+For the bounded extended runner, a failed capture emits a sanitized
+`capture_rejected` event immediately before the unchanged `no_response` event.
+It reports only a fixed capture stage, an actual integer HTTP status when the
+response object supplied one (otherwise `null`), an allowlisted kind/method,
+and the SDK boolean. `pre_transport`/`transport` distinguish guard rejection
+from transport failure; response-received stages distinguish a status-bearing
+response that could not pass framing, UTF-8, MIME or JSON/absence-shape checks.
+This is diagnostic evidence only: a rejected response is never absence, never
+permits a later write, and never makes a run successful. Existing `no_response`,
+cleanup failure and manual-review behavior remains fail-closed. In particular,
+empty HTML 404s and ambiguous/mixed error documents do not qualify as absence.
+Do not infer provider or tag-specific behavior from a stage alone; the historical
+incident's provider reason remains unknown. Recovery still requires the existing
+exclusive-custody and independent reconciliation rules above; diagnostics do
+not authorize a retry, adoption, or additional read/write.

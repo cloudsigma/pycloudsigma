@@ -1,0 +1,185 @@
+{
+  "schema_version": 1,
+  "evidence": [
+    {
+      "operation": "GET /currentusage/",
+      "field_path": "$[\"balance\"][\"balance\"]",
+      "field_id": "response-4e2ee93f9721b6fec626a974",
+      "fixture_id": "fixture-6ea9eb242e1c740e12787349",
+      "test_id": "test_field_evidence.EvidenceTests.test_usage_nested_usage_counts_keep_integer_zero",
+      "asserted_python_types": [
+        "str"
+      ]
+    },
+    {
+      "operation": "GET /currentusage/",
+      "field_path": "$[\"balance\"][\"currency\"]",
+      "field_id": "response-128631ae62d4cf7a37ddac65",
+      "fixture_id": "fixture-6ea9eb242e1c740e12787349",
+      "test_id": "test_field_evidence.EvidenceTests.test_usage_nested_usage_counts_keep_integer_zero",
+      "asserted_python_types": [
+        "str"
+      ]
+    },
+    {
+      "operation": "GET /currentusage/",
+      "field_path": "$[\"usage\"][\"cpu\"][\"burst\"]",
+      "field_id": "response-406773694dad6d687dbbdc65",
+      "fixture_id": "fixture-6ea9eb242e1c740e12787349",
+      "test_id": "test_field_evidence.EvidenceTests.test_usage_nested_usage_counts_keep_integer_zero",
+      "asserted_python_types": [
+        "int"
+      ]
+    },
+    {
+      "operation": "GET /currentusage/",
+      "field_path": "$[\"usage\"][\"cpu\"][\"subscribed\"]",
+      "field_id": "response-5c61d67fd5a4c6ce632df233",
+      "fixture_id": "fixture-6ea9eb242e1c740e12787349",
+      "test_id": "test_field_evidence.EvidenceTests.test_usage_nested_usage_counts_keep_integer_zero",
+      "asserted_python_types": [
+        "int"
+      ]
+    },
+    {
+      "operation": "GET /currentusage/",
+      "field_path": "$[\"usage\"][\"cpu\"][\"using\"]",
+      "field_id": "response-0d31a317ba71a277b54d2e18",
+      "fixture_id": "fixture-6ea9eb242e1c740e12787349",
+      "test_id": "test_field_evidence.EvidenceTests.test_usage_nested_usage_counts_keep_integer_zero",
+      "asserted_python_types": [
+        "int"
+      ]
+    },
+    {
+      "operation": "GET /locations/",
+      "field_path": "$[\"objects\"][*][\"id\"]",
+      "field_id": "response-e756ae18e83abf0b041ceba4",
+      "fixture_id": "fixture-1c4deae4b59c80e0d3f33f4e",
+      "test_id": "test_field_evidence.EvidenceTests.test_location_projection_and_page_metadata",
+      "asserted_python_types": [
+        "str"
+      ]
+    },
+    {
+      "operation": "GET /locations/",
+      "field_path": "$[\"objects\"][*][\"country_code\"]",
+      "field_id": "response-0c061ef671ed5b46417b9ca2",
+      "fixture_id": "fixture-1c4deae4b59c80e0d3f33f4e",
+      "test_id": "test_field_evidence.EvidenceTests.test_location_projection_and_page_metadata",
+      "asserted_python_types": [
+        "str"
+      ]
+    },
+    {
+      "operation": "GET /locations/",
+      "field_path": "$[\"objects\"][*][\"alternative_frontend_url\"]",
+      "field_id": "response-7cf0dd8cf7caf618e4012ed2",
+      "fixture_id": "fixture-1c4deae4b59c80e0d3f33f4e",
+      "test_id": "test_field_evidence.EvidenceTests.test_location_projection_and_page_metadata",
+      "asserted_python_types": [
+        "str"
+      ]
+    },
+    {
+      "operation": "GET /locations/",
+      "field_path": "$[\"meta\"][\"total_count\"]",
+      "field_id": "response-03a80aafc5864de35300626c",
+      "fixture_id": "fixture-1c4deae4b59c80e0d3f33f4e",
+      "test_id": "test_field_evidence.EvidenceTests.test_location_projection_and_page_metadata",
+      "asserted_python_types": [
+        "int"
+      ]
+    },
+    {
+      "operation": "GET /subscriptions/",
+      "field_path": "$[\"objects\"][*][\"amount\"]",
+      "field_id": "response-7302fea0d574af164ea4ef1a",
+      "fixture_id": "fixture-480379d4a2dc246772ddb5fe",
+      "test_id": "test_field_evidence.EvidenceTests.test_subscription_nullable_fields_false_and_string_amount",
+      "asserted_python_types": [
+        "str"
+      ]
+    },
+    {
+      "operation": "GET /subscriptions/",
+      "field_path": "$[\"objects\"][*][\"auto_renew\"]",
+      "field_id": "response-5793567117e71d70c78d7697",
+      "fixture_id": "fixture-480379d4a2dc246772ddb5fe",
+      "test_id": "test_field_evidence.EvidenceTests.test_subscription_nullable_fields_false_and_string_amount",
+      "asserted_python_types": [
+        "bool"
+      ]
+    },
+    {
+      "operation": "GET /subscriptions/",
+      "field_path": "$[\"objects\"][*][\"discount_amount\"]",
+      "field_id": "response-6f34b08c85552e549c6707fc",
+      "fixture_id": "fixture-480379d4a2dc246772ddb5fe",
+      "test_id": "test_field_evidence.EvidenceTests.test_subscription_nullable_fields_false_and_string_amount",
+      "asserted_python_types": [
+        "NoneType"
+      ]
+    },
+    {
+      "operation": "GET /subscriptions/",
+      "field_path": "$[\"objects\"][*][\"subscribed_object\"]",
+      "field_id": "response-f5d55f0004ff73c49a2920a2",
+      "fixture_id": "fixture-480379d4a2dc246772ddb5fe",
+      "test_id": "test_field_evidence.EvidenceTests.test_subscription_nullable_fields_false_and_string_amount",
+      "asserted_python_types": [
+        "NoneType"
+      ]
+    },
+    {
+      "operation": "GET /pricing/",
+      "field_path": "$[\"current\"][\"cpu\"]",
+      "field_id": "response-2a8cd8b146b458b635257954",
+      "fixture_id": "fixture-9246d38d1de4406c9744db9d",
+      "test_id": "test_field_evidence.EvidenceTests.test_pricing_page_zero_limit_and_integer_price_projection",
+      "asserted_python_types": [
+        "int"
+      ]
+    },
+    {
+      "operation": "GET /pricing/",
+      "field_path": "$[\"objects\"][*][\"price\"]",
+      "field_id": "response-aba18f81f57deeadf05dff40",
+      "fixture_id": "fixture-9246d38d1de4406c9744db9d",
+      "test_id": "test_field_evidence.EvidenceTests.test_pricing_page_zero_limit_and_integer_price_projection",
+      "asserted_python_types": [
+        "str"
+      ]
+    },
+    {
+      "operation": "GET /pricing/",
+      "field_path": "$[\"meta\"][\"total_count\"]",
+      "field_id": "response-bc88e2d1d45aeeb4ccb343eb",
+      "fixture_id": "fixture-9246d38d1de4406c9744db9d",
+      "test_id": "test_field_evidence.EvidenceTests.test_pricing_page_zero_limit_and_integer_price_projection",
+      "asserted_python_types": [
+        "int"
+      ]
+    }
+  ],
+  "fixtures": [
+    {
+      "fixture_id": "fixture-1c4deae4b59c80e0d3f33f4e",
+      "sha256": "c656b9bf0e0b5467f19f130fc658bc1577c93febb459805c40eb084a8755f027"
+    },
+    {
+      "fixture_id": "fixture-480379d4a2dc246772ddb5fe",
+      "sha256": "ec8fc5f93cf5724698aaeb1856df3e0e7b7b934229516c100fdff859fcb1d529"
+    },
+    {
+      "fixture_id": "fixture-6ea9eb242e1c740e12787349",
+      "sha256": "55fae8d0c8dba8cffd808b4f4bdea0107faae21704430c0700b9e4119458e6ec"
+    },
+    {
+      "fixture_id": "fixture-9246d38d1de4406c9744db9d",
+      "sha256": "742a463d8cc25490ceaaf624e3786bb51580e929b173fe192b113e2bebeee526"
+    }
+  ],
+  "excluded_live_claims": [],
+  "live": false
+}

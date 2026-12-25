@@ -151,3 +151,43 @@ privately using the acknowledged fingerprint, exact owner and associations;
 without conclusive attribution, retain and escalate rather than delete. The
 current implementation and synthetic tests do not qualify or authorize a live
 trial.
+
+### Manual disabled-scheduler diagnostic
+
+[Disabled NEXT scheduler diagnostic](../.github/workflows/next-scheduler.yml)
+is **manual only**, on protected `master`. It shares the `next-qa-account`
+queue and operator, attempt, pinned account, dispatch age and transport
+checks with the extended diagnostics. It has no schedule, endpoint, resource
+or policy inputs. The normal 14-pair read plan is unchanged.
+
+For an approved exclusive QA window, open that workflow in GitHub Actions.
+Confirm that the queue and the dedicated account are idle, no other client
+can create a drive, and you can resolve any incomplete cleanup. Select only
+`master`, enter the current ten-digit UTC epoch in `authorized_at`, acknowledge
+one policy, and dispatch **once**. The original run must be created within
+60 seconds. The five-minute authorization includes the DELETE. Never rerun
+an ambiguous write or a failed cleanup.
+
+The SDK uses the documented [weekday local snapshot definition](https://docs.cloudsigma.com/en/latest/backup_schedulers_weekdays_3am_snapshot_policy.html)
+with a random name, `is_enabled=false`, `is_default=false` and both
+notification flags false. It never attaches a drive, enables a policy,
+starts a backup, performs a retention action or changes any existing policy.
+The retention rule is part of the disabled definition. Immediately before
+**each** write, a fresh direct/SDK pair at `/drives/?limit=1&offset=0`
+must show an empty page, exact integer zero total and no continuation.
+The only allowed writes are a bare POST, a rename-only PUT and one DELETE.
+Only this run’s acknowledged UUID qualifies. Paired reads must agree on
+ownership and the disabled policy before each change. A documented default
+initial window may be returned for this disabled local policy; any unreviewed
+settings, links or other destinations stop the run.
+
+Check the single `next-extended.jsonl` receipt in the `next-scheduler` artifact.
+Require `profile_verified`, three `empty_inventory_verified` events, matching
+creation and rename markers, `acknowledged`, `isolated`, `rename_verified`,
+one DELETE returning 204, two typed 404s, `absence_confirmed` and a clean
+summary with no pending resource. An unsafe inventory, ownership change,
+missing response or cancellation stops subsequent writes, even cleanup.
+Keep custody, inspect the account privately using the original receipt and
+fingerprint, and escalate if attribution is incomplete. No bulk delete,
+name-based adoption or replay. Synthetic tests do not establish provider
+acceptance. The test may leave an inert policy for manual reconciliation.
