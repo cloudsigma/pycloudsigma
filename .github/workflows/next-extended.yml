@@ -1,0 +1,86 @@
+name: Extended NEXT diagnostics
+
+on:
+  schedule:
+    - cron: '37 5 * * 4'
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: One scenario; reads never mutate
+        type: choice
+        options: [reads, snapshot, server]
+        default: reads
+        required: true
+      authorized_at:
+        description: For writes only, current UTC epoch seconds immediately before dispatch (expires after 300 seconds)
+        type: string
+        required: false
+      acknowledge:
+        description: I authorize one new disposable QA scenario and possible charges; I will verify cleanup
+        type: boolean
+        default: false
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: next-qa-account
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  diagnostics:
+    if: >-
+      github.repository == 'cloudsigma/pycloudsigma' && github.ref == 'refs/heads/master' &&
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' &&
+      ((inputs.scenario == 'reads' && !inputs.acknowledge) ||
+      ((inputs.scenario == 'server' || inputs.scenario == 'snapshot') && inputs.acknowledge &&
+      github.actor == 'rjcloudsigma' && github.actor_id == '8023624' &&
+      github.triggering_actor == 'rjcloudsigma' && github.run_attempt == '1'))))
+    runs-on: ubuntu-24.04
+    environment: next-qa
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Build and install the trusted wheel
+        run: |
+          python -m pip --isolated install --index-url https://pypi.org/simple --require-hashes -r ci/requirements-3.12.lock
+          python -m build --no-isolation --wheel . --outdir sdk-dist
+          python -m pip --isolated install --no-index --no-deps sdk-dist/*.whl
+          python -m pip --isolated check
+      - name: Verify original lifecycle dispatch and queue age source
+        if: github.event_name == 'workflow_dispatch' && inputs.scenario != 'reads'
+        id: dispatch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEXT_SCENARIO: ${{ inputs.scenario }}
+          NEXT_ACK: ${{ inputs.acknowledge && 'true' || 'false' }}
+          NEXT_AUTHORIZED_AT: ${{ inputs.authorized_at }}
+        run: python -I -B ci/run_next_extended.py --verify-dispatch
+      - name: Run selected bounded NEXT diagnostics
+        id: check
+        env:
+          NEXT_SCENARIO: ${{ github.event_name == 'schedule' && 'reads' || inputs.scenario }}
+          NEXT_ACK: ${{ github.event_name == 'workflow_dispatch' && inputs.acknowledge && 'true' || 'false' }}
+          NEXT_AUTHORIZED_AT: ${{ inputs.authorized_at }}
+          NEXT_DISPATCH_EPOCH: ${{ steps.dispatch.outputs.epoch }}
+          CLOUDSIGMA_QA_ACCOUNT_UUID: ${{ github.event_name == 'workflow_dispatch' && inputs.acknowledge && secrets.NEXT_QA_ACCOUNT_UUID || '' }}
+          CLOUDSIGMA_QA_USERNAME: ${{ secrets.NEXT_QA_USERNAME }}
+          CLOUDSIGMA_QA_PASSWORD: ${{ secrets.NEXT_QA_PASSWORD }}
+        run: python -I -B ci/run_next_extended.py
+      - name: Preserve sanitized diagnostics including failures
+        if: always() && steps.check.outcome != 'skipped'
+        uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808
+        with:
+          name: next-extended-${{ github.run_id }}-${{ github.run_attempt }}
+          path: next-extended.jsonl
+          if-no-files-found: error
+          retention-days: 14

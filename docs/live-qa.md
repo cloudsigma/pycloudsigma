@@ -19,3 +19,94 @@ The entire read-only job gates the [owned tag and 1 GiB drive lifecycle](live-ac
 Verify `owned-resource-lifecycle-<run_id>` for both scenarios, including cleanup
 and confirmed absence. Do not infer lifecycle coverage from successful reads.
 Share only run references and sanitized statuses.
+
+Require the [exact six-record success evidence](qa-receipts.md#required-public-success-evidence).
+Public receipts use fingerprints, not raw resource UUIDs. Optional
+[failure-only cleanup evidence](qa-receipts.md#failure-only-cleanup-evidence)
+is diagnostic, never success or permission to retry. Keep the account on hold
+until ambiguous outcomes are reconciled privately.
+
+## Trusted job bindings
+
+These are workflow definitions, not evidence of deployment, account identity
+or live qualification. Follow the [staged cutover runbook](next-pr-gate.md#staged-credential-cutover-administrator-and-operator-runbook)
+before use. Verify the intended exclusive account independently and resolve
+any outstanding custody issue before admission or credential staging.
+
+The `next-qa` environment supplies `NEXT_QA_USERNAME` and `NEXT_QA_PASSWORD`
+as `CLOUDSIGMA_QA_USERNAME` and `CLOUDSIGMA_QA_PASSWORD` in provider steps only:
+
+- `next-live.yml`: the fixed read in `probe`, not the candidate or reporters.
+- `live-qa.yml`: smoke and route checks in `read-only-smoke`, then the
+  `owned-resource-lifecycle` acceptance step.
+- `next-extended.yml`: the selected check in `diagnostics`, never its dispatch
+  metadata step. Only acknowledged manual writes also require the independent
+  `NEXT_QA_ACCOUNT_UUID` pin as `CLOUDSIGMA_QA_ACCOUNT_UUID`.
+
+Do not use repository credentials as fallback. Do not enable extended work
+until the binding-only change has separately passed its trusted checks.
+The [manual router comparison](router-fixture.md) is outside Actions and
+requires separate custodian approval of an existing isolated no-cost fixture.
+
+## Extended NEXT diagnostics
+
+`next-extended.yml` is independent of the PR gate and the automatic tag/drive
+workflow. Its configured triggers are Thursdays at 05:37 UTC and manual
+`master` dispatch. Example only, after approval:
+
+```sh
+gh workflow run next-extended.yml --ref master -f scenario=reads -f acknowledge=false
+```
+
+Only `cloudsigma/pycloudsigma`, `refs/heads/master` and the trusted workflow
+path are accepted. Before enabling, provision and verify the `next-qa`
+environment with an exact **branch-only** master policy and distinct
+`NEXT_QA_USERNAME` and `NEXT_QA_PASSWORD` environment secrets. There is no
+fallback to repository `CLOUDSIGMA_QA_*` secrets. Check no organization or
+repository secrets shadow **any** of the environment names and no admin bypass
+is permitted; verify branch-only admission and denial before activation.
+Lifecycle only: also require the independently verified environment secret
+`NEXT_QA_ACCOUNT_UUID`, not an input. The scheduled/read-only path does not
+need that secret, mutation approval or a GitHub metadata lookup. The sole
+step with provider credentials uses the installed Python 3.12 wheel, fixed NEXT HTTPS origin, Basic
+authentication, verified TLS, no proxies, redirects, cookies or retries, and
+no user SDK configuration. It shares `next-qa-account` with queueing enabled;
+do not cancel a run to replace it. No inputs are interpolated into shell code.
+
+The weekly and default manual path is **GET only**: 14 direct/installed-SDK
+pairs, at most 28 sends. It checks `/profile/`, `/logs/schema/`, summary pages
+for `drives`, `servers`, `snapshots`, `locations` and `virtual_routers`
+(`limit=1`, then `limit=1&offset=1`), and the modern router package catalogue
+and schema. It checks wire response shape, SDK decoding against its own wire
+response, returned offsets and page sizes, not just HTTP success. Empty pages
+are valid. `values_equal` records equality separately because account state
+can change between requests. Both schemas must match across the pair and
+satisfy the reviewed method lists and field descriptors (including nested
+fields, types and boolean flags) from `api_contract/sources/audit_logs.json`
+and `virtualrouters.json`. Require the reviewed filter keys with nonempty
+string rules and scalar/null defaults, except the documented empty map at
+router `runtime.fields.stats.default`. Audit field *names* can legitimately
+describe errors. Error markers in result rows, failed statuses and negative
+support flags do not count as successful reads. Audit permits list GET and no detail methods;
+router permits GET/PUT/DELETE on both, plus POST on the list. These methods
+are validated as data, **not executed**. New projections require review.
+Reject invalid UTF-8, duplicate keys, non-finite values, mixed error/success
+and malformed singleton evidence before crediting a pass. The adapter bounds
+responses, including redirects and errors, before SDK decoding (identity
+encoding, 1 MiB plus one detection byte). The 18-second transport wall clock
+is capped by the 180-second read budget; 4/10-second connect/read inactivity
+timeouts still apply. No traversal of returned links, audit events, server detail or router
+configuration. No isolated router has been established: the summary never
+grants eligibility to read a singleton or provision anything.
+
+Inspect the sanitized `pair` and `summary` receipts in the run or in
+`next-extended-<run_id>-<run_attempt>` (14 days). A matching HTTP error,
+including the previously observed paired `/logs/schema/` **500**, is a failed
+check even with correct SDK exception mapping. A divergence, malformed reply,
+transport failure or skipped check is not success. Authentication, redirect,
+rate-limit and retry-after signals stop further calls. No individual result
+proves sustained recovery or complete API coverage. This diagnostic workflow
+must not be a required PR dependency. Optional [manual mutation scenarios and
+operator recovery](live-acceptance.md#manual-only-server-and-snapshot-diagnostics)
+require a fresh operator-only acknowledgement and are never scheduled.
+Do not treat scheduling, an empty account, or an HTTP 200 alone as approval.
