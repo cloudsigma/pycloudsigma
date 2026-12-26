@@ -1,7 +1,7 @@
 [tool.poetry]
 name = "cloudsigma"
 # Verified mirror of src/cloudsigma/version.py (see docs/packaging.md).
-version = "3.0.0"
+version = "3.1.0"
 description = "Official Python SDK for the CloudSigma API"
 authors = ["CloudSigma AG <dev-support@cloudsigma.com>"]
 keywords = ["cloud", "cloudsigma", "api", "cloud computing"]

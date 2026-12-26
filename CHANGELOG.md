@@ -1,17 +1,37 @@
 # Release notes
 
-## Unreleased — development checkout only
+## 3.1.0
+
+CloudSigma API 2.0; CPython 3.10–3.14. Use the release's verified wheel or
+source archive and follow the installation instructions for the artifact you
+obtained. Availability on PyPI or GitHub is not implied by this source tree.
+
+### Runtime change since 3.0.0
 
 - Add [bounded readiness polling](docs/readiness.md) and typed offline examples.
   Caller-supplied reads and predicates do not replay a state-changing request.
-- Extend the source package's Python range and both offline CI matrices through
-  CPython 3.14. See [qualification scope](docs/packaging.md); this does not
-  widen the released 3.0.0 wheel's compatibility.
-- Run a separate, roster-checked offline suite after the original 507 tests,
-  including [synthetic field and pagination checks](docs/field-contracts.md).
-  No live API coverage is inferred from these tests.
-- Add a [read-only NEXT preflight and manual admission check](docs/next-pr-gate.md).
-  Neither changes required statuses, provisions credentials nor merges a PR.
+
+### Qualification and CI changes (not SDK runtime features)
+
+- Extend source and offline CI targets through CPython 3.14 while preserving
+  the published 3.0.0 wheel's CPython 3.10–3.12 limit.
+- Extend the existing read-only NEXT gate with environment-isolation,
+  diagnostics and hardening. It remains distinct from post-merge acceptance.
+- Add a separate roster-checked offline suite after the original 507 tests,
+  including [synthetic field and pagination checks](docs/field-contracts.md),
+  guarded capture diagnostics and manual-only empty ACL/scheduler fixtures.
+  These are CI/QA evidence, not SDK runtime behavior, provider availability or
+  router-live claims.
+- Add dormant final-only PyPI publication automation. It neither publishes a
+  package nor grants release authority.
+
+See [packaging](docs/packaging.md) for qualification scope, supported
+installation paths, migration and rollback guidance.
+
+- The [read-only NEXT preflight and manual admission check](docs/next-pr-gate.md)
+  do not change required statuses, provision credentials or merge a PR.
+- PR #123 adds non-authorizing qualification observations to the evidence
+  record. They do not establish functioning routers or service availability.
 
 ## 3.0.0 — 2026-12-24
 
