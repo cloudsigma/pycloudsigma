@@ -101,25 +101,38 @@ isolation/custody. `no-visible-match` is not `missing` evidence and never grants
 order authority. Keep it separate from the reviewed `Evidence`/`Slot` pipeline.
 
 Provider observations vary by endpoint and timing. A package slot used in the
-current active observation had 17 fields; the observer conservatively requires
-that observed cardinality, joins the integer link ID exactly, and checks exact
-integer amount/used/available arithmetic (Python booleans are rejected). Do not
-copy private IDs or values into fixtures. An inactive or scheduled row with a
-free link is a hold, not a gap: wait for a separately authorized read; never
-re-purchase because activation appears delayed. Expired, full, inconsistent,
-unknown-status, duplicate, or unrecognized shapes are not order instructions.
+current active observation had a specific 17-field contract: identity/resource,
+renewal and availability flags/reason, offering and five policy dictionaries,
+three quantities, and expiry. The observer requires that exact field set and
+expected resource, a positive exact integer ID (not bool), explicit subscription
+status, well-typed flags, a usable link with no unavailable reason, and exact
+integer amount/used/available arithmetic (Python booleans are rejected). Same-
+cardinality unknown fields, missing fields, or SKU drift are holds. Expiry is
+observational only; a separately authorized join must compare it with the
+request, including the provider's millisecond-truncated package-link timestamp.
+Do not copy private IDs or values into fixtures. An inactive or scheduled row
+with a free link is a hold, not a gap: wait for a separately authorized read;
+never re-purchase because activation appears delayed. Expired, full,
+inconsistent, unknown-status, duplicate, or unrecognized shapes are not order
+instructions.
 
-IP/VLAN summaries omit bundle indicators and subscription links, so ask an
-independently authorized owner to inspect detail before interpreting them. A
-detailed owned allocation observed with `is_bundled=true`, hidden child detail,
-and a nonempty allocation-pool summary is still a bundled observation; no
-standalone purchase can be inferred. A child-detail 404 does not establish
-absence, renewal behavior, parentage, or transferability. Wrong owner, unknown
-bundle state, missing pool evidence, grantees, attachment, malformed data, and
-unsupported child states remain holds. Even an explicitly unbundled, empty-pool
-observation is not attachment authority. Provider-specific variations and
-synthetic fixtures must not be conflated; current provider facts are summarized
-in the private dated report, not encoded as realistic identifiers here.
+IP and VLAN summaries have distinct exact shapes: IP has `server`,
+`vmware_server`, `virtual_router`, `alias_servers` and
+`alias_attachment_count` (not `servers`); VLAN has `servers` and
+`virtual_routers` (not `server`). Both require owner/location/target identity
+joins to detail; never pair detail by array position. The observer requires
+canonical resource and hidden-child URIs, exact detail fields, owner match,
+empty grantees and attachments, and one well-shaped pool dictionary. A detailed
+owned allocation observed with `is_bundled=true`, hidden child detail, and a
+nonempty allocation-pool summary is still a bundled observation; no standalone
+purchase can be inferred. A child-detail 404 does not establish absence,
+renewal behavior, parentage, or transferability. Duplicate resources/children,
+wrong owner or location, unknown bundle state, malformed pool, grantees,
+attachment, unsupported child state, and alias/router use remain holds. Even an
+explicitly unbundled observation is not attachment authority. Provider-specific
+facts and synthetic fixtures must not be conflated; current provider facts are
+summarized in the private dated report, not encoded as realistic identifiers
+here.
 
 ## Non-target resources
 
