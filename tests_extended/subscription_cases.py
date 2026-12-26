@@ -1314,3 +1314,29 @@ class GrantObservationQA(unittest.TestCase):
         bad = dict(ip_summary, uuid=str(UUID(int=829)))
         self.assertEqual(classify_inventory(network_rows=[bad], expected_owner=ACCOUNT)['network'],
                          ('hold-malformed',))
+
+    def test_unknown_sku_and_replaced_field_are_not_usable(self):
+        from ci.subscription_observation import package_slot
+        unknown = self.package_link(resource='unexpected', offering='unexpected')
+        self.assertEqual(package_slot(unknown, 817, status='active'), 'hold-resource-unknown')
+        changed = self.package_link()
+        changed['replacement'] = changed.pop('features')
+        self.assertEqual(package_slot(changed, 817, status='active'), 'hold-malformed')
+
+    def test_canonical_identifiers_not_just_matching_uri(self):
+        from ci.subscription_observation import network_detail
+        for kind, key in (('ip', '2001:db8::1'), ('vlan', 'not-a-uuid'),
+                          ('vlan', str(UUID(int=0)))):
+            summary, detail = self.network_pair(kind)
+            path = '/api/2.0/' + kind + 's/' + key + '/'
+            for row in (summary, detail):
+                row.update(uuid=key, resource_uri=path)
+            self.assertEqual(network_detail(detail, ACCOUNT, kind=kind, summary=summary),
+                             'hold-summary-identity')
+
+    def test_absolute_and_relative_uri_aliases_do_not_duplicate_capacity(self):
+        from ci.subscription_observation import classify_inventory
+        summary, _ = self.network_pair('ip')
+        alternate = dict(summary, resource_uri='https://next.cloudsigma.com' + summary['resource_uri'])
+        result = classify_inventory(network_rows=[summary, alternate], expected_owner=ACCOUNT)
+        self.assertEqual(result['network'], ('detail-required', 'hold-duplicate'))

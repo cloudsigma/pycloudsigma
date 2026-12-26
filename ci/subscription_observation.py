@@ -6,6 +6,7 @@ No I/O, SDK import, account access, or purchase/admission decision belongs here.
 from collections.abc import Mapping
 from datetime import datetime
 import ipaddress
+from uuid import UUID
 
 
 _SLOT_FIELDS = {
@@ -27,6 +28,16 @@ _RESOURCE_OFFERING = {'vrouter_basic_s': 'basic_s', 'vrouter_basic_m': 'basic_m'
 
 def _integer(value, *, positive=False):
     return type(value) is int and (value > 0 if positive else value >= 0)
+
+
+def _canonical_uuid(value):
+    if type(value) is not str:
+        return False
+    try:
+        key = UUID(value)
+    except ValueError:
+        return False
+    return key.int != 0 and str(key) == value
 
 
 def _canonical_uri(value, path):
@@ -65,7 +76,9 @@ def package_slot(link, expected_id, *, status=None, expected_resource=None, expe
         return 'hold-malformed'
     if expected_resource is not None and link['resource'] != expected_resource:
         return 'hold-resource-mismatch'
-    if link['resource'] in _RESOURCE_OFFERING and link['offering'] != _RESOURCE_OFFERING[link['resource']]:
+    if link['resource'] not in _RESOURCE_OFFERING:
+        return 'hold-resource-unknown'
+    if link['offering'] != _RESOURCE_OFFERING[link['resource']]:
         return 'hold-offering-mismatch'
     if (type(link['auto_renew']) is not bool or type(link['usable']) is not bool
             or type(link['policy_bound']) is not bool or type(link['bind_on_create']) is not bool
@@ -94,8 +107,6 @@ def package_slot(link, expected_id, *, status=None, expected_resource=None, expe
         return 'hold-inactive-free-link-do-not-buy' if link['available_quantity'] else 'hold-not-active'
     if status == 'expired':
         return 'expired-observed-not-order-authority'
-    if not link['usable'] or link['unavailable_reason'] not in ('', None):
-        return 'hold-unusable-or-unavailable'
     if link['available_quantity'] > 0:
         return 'active-usable-observed'
     if link['used_quantity'] > 0:
@@ -112,7 +123,7 @@ def _network_identity(row, kind, owner):
         return False
     if not isinstance(row['owner'], Mapping) or set(row['owner']) != {'resource_uri', 'uuid'}:
         return False
-    if type(row['owner']['uuid']) is not str or row['owner']['uuid'] != owner:
+    if not _canonical_uuid(owner) or row['owner']['uuid'] != owner:
         return False
     if not _owner_uri(row['owner']['resource_uri'], owner):
         return False
@@ -120,9 +131,12 @@ def _network_identity(row, kind, owner):
         return False
     if kind == 'ip':
         try:
-            ipaddress.ip_address(row['uuid'])
+            if str(ipaddress.IPv4Address(row['uuid'])) != row['uuid']:
+                return False
         except ValueError:
             return False
+    elif not _canonical_uuid(row['uuid']):
+        return False
     if not _canonical_uri(row['resource_uri'], kind + 's/' + row['uuid'] + '/'):
         return False
     if kind == 'ip':
@@ -166,6 +180,8 @@ def network_detail(detail, expected_owner, *, kind, summary=None, child_detail='
         return 'hold-grantee-or-unknown'
     if kind == 'ip':
         if type(detail['gateway']) is not str or type(detail['nameservers']) is not list or type(detail['netmask']) is not int:
+            return 'hold-ip-malformed'
+        if not 0 <= detail['netmask'] <= 32:
             return 'hold-ip-malformed'
     else:
         if detail['servers'] != [] or detail['bottom_vlan_tag'] is not None:
@@ -216,7 +232,7 @@ def classify_inventory(*, package_links=(), network_rows=(), detail_by_index=Non
         if kind is None or expected_owner is None or not _network_identity(row, kind, expected_owner):
             net.append('hold-malformed')
             continue
-        identity = (kind, row['resource_uri'])
+        identity = (kind, row['uuid'])
         if identity in seen:
             net.append('hold-duplicate')
             continue
