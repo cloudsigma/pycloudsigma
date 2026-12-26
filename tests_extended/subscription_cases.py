@@ -1133,3 +1133,210 @@ class CatalogueQA(unittest.TestCase):
         self.assertEqual(classify(view, Evidence(), p.at)[S], 'hold')
         with self.assertRaises(Hold):
             candidates(view)
+
+
+class GrantObservationQA(unittest.TestCase):
+    """Pure observations only: these tests never call the SDK or provider."""
+    @staticmethod
+    def package_link(ident=817, **changes):
+        link = dict(id=ident, resource='vrouter_basic_s', auto_renew=False,
+                    usable=True, policy_bound=True, bind_on_create=True,
+                    unavailable_reason='', offering='basic_s', features={},
+                    control_policy={}, bandwidth={}, resource_profile={}, limits={},
+                    amount=1, used_quantity=0, available_quantity=1,
+                    end_time='2027-01-25T23:59:59.999Z')
+        link.update(changes)
+        return link
+
+    @staticmethod
+    def network_pair(kind='ip', owner=ACCOUNT, ident=None):
+        ident = ident or ('192.0.2.10' if kind == 'ip' else str(UUID(int=822)))
+        prefix = 'ips' if kind == 'ip' else 'vlans'
+        owner_row = {'resource_uri': '/api/2.0/user/' + owner + '/', 'uuid': owner}
+        summary = {'owner': owner_row, 'resource_uri': f'/api/2.0/{prefix}/{ident}/',
+                   'uuid': ident}
+        if kind == 'ip':
+            summary.update(alias_attachment_count=0, alias_servers=[], server=None,
+                           virtual_router=None, vmware_server=None)
+            detail = dict(summary, allocation_pools=[{'id': 'pool-synthetic',
+                           'name': 'synthetic pool', 'description': ''}],
+                          grantees=[], is_bundled=True, meta={}, permissions=[],
+                          subscription={'id': 923, 'resource_uri':
+                                        '/api/2.0/subscriptions/923/'}, tags=[],
+                          gateway='192.0.2.1', nameservers=[], netmask=24)
+        else:
+            summary['virtual_routers'] = []
+            detail = dict(summary, allocation_pools=[{'id': 'pool-synthetic',
+                           'name': 'synthetic pool', 'description': ''}],
+                          grantees=[], is_bundled=True, meta={}, permissions=[],
+                          subscription={'id': 924, 'resource_uri':
+                                        '/api/2.0/subscriptions/924/'}, tags=[],
+                          bottom_vlan_tag=None, servers=[])
+        return summary, detail
+
+    def test_active_17_field_slot_exact_integer_join_and_quantity(self):
+        from ci.subscription_observation import package_slot
+        link = self.package_link()
+        self.assertEqual(len(link), 17)
+        self.assertEqual(package_slot(link, 817, status='active', expected_resource='vrouter_basic_s'),
+                         'active-usable-observed')
+        self.assertEqual(package_slot(dict(link, id=True), 1, status='active'), 'hold-id-join')
+        self.assertEqual(package_slot(dict(link, amount=True), 817, status='active'), 'hold-quantity')
+        self.assertEqual(package_slot(dict(link, available_quantity=2), 817),
+                         'hold-status-unknown')
+        self.assertEqual(package_slot(dict(link, available_quantity=2), 817, status='active'),
+                         'hold-quantity-inconsistent')
+        self.assertEqual(package_slot(dict(link, extra=0), 817, status='active'), 'hold-malformed')
+        self.assertEqual(package_slot(dict(link, resource='vrouter_basic_m'), 817,
+                                      status='active', expected_resource='vrouter_basic_s'),
+                         'hold-resource-mismatch')
+        self.assertEqual(package_slot(dict(link, usable=False, unavailable_reason='busy'), 817,
+                                      status='active'), 'hold-unusable-or-unavailable')
+        unknown_shape = dict(link)
+        del unknown_shape['features']
+        unknown_shape['undocumented'] = {}
+        self.assertEqual(len(unknown_shape), 17)
+        self.assertEqual(package_slot(unknown_shape, 817, status='active'), 'hold-malformed')
+        self.assertEqual(package_slot(link, 817), 'hold-status-unknown')
+        self.assertEqual(package_slot(link, 817, status='active',
+                                      expected_end='2027-01-25T23:59:59.999999Z'),
+                         'active-usable-observed')
+        self.assertEqual(package_slot(link, 817, status='active',
+                                      expected_end='2027-01-25T23:59:58.999999Z'),
+                         'hold-expiry-mismatch')
+
+    def test_inactive_free_link_is_not_a_purchase_gap(self):
+        from ci.subscription_observation import package_slot
+        link = self.package_link(818)
+        self.assertEqual(package_slot(link, 818, status='inactive', expected_resource='vrouter_basic_s'),
+                         'hold-inactive-free-link-do-not-buy')
+        self.assertEqual(package_slot(link, 818, status='scheduled', expected_resource='vrouter_basic_s'),
+                         'hold-inactive-free-link-do-not-buy')
+        self.assertEqual(package_slot(link, 818, status='expired', expected_resource='vrouter_basic_s'),
+                         'expired-observed-not-order-authority')
+        self.assertEqual(package_slot(link, 818, status='mystery', expected_resource='vrouter_basic_s'),
+                         'hold-status-unknown')
+
+    def test_network_summary_needs_detail_and_bundled_child_pool_is_no_buy(self):
+        from ci.subscription_observation import classify_inventory, network_detail
+        summary, detail = self.network_pair('ip')
+        self.assertEqual(classify_inventory(network_rows=[summary], expected_owner=ACCOUNT)['network'],
+                         ('detail-required',))
+        self.assertEqual(network_detail(detail, ACCOUNT, kind='ip', summary=summary,
+                                        child_detail='not-found'),
+                         'bundled-observed-no-standalone-inference')
+        self.assertEqual(network_detail(detail, str(UUID(int=201)), kind='ip', summary=summary),
+                         'hold-summary-identity')
+        self.assertEqual(network_detail(dict(detail, is_bundled='yes'), ACCOUNT, kind='ip',
+                                        summary=summary),
+                         'hold-bundle-unknown')
+        self.assertEqual(network_detail(dict(detail, grantees=None), ACCOUNT, kind='ip',
+                                        summary=summary),
+                         'hold-grantee-or-unknown')
+        self.assertEqual(network_detail(dict(detail, alias_servers=['attached']), ACCOUNT,
+                                        kind='ip', summary=summary), 'hold-detail-identity')
+        self.assertEqual(network_detail(dict(detail, virtual_router='occupied'), ACCOUNT,
+                                        kind='ip', summary=summary), 'hold-detail-identity')
+        other_summary, other_detail = self.network_pair('ip', ident='192.0.2.11')
+        self.assertEqual(network_detail(other_detail, ACCOUNT, kind='ip', summary=summary),
+                         'hold-detail-identity')
+        vlan_summary, vlan_detail = self.network_pair('vlan')
+        self.assertEqual(network_detail(vlan_detail, ACCOUNT, kind='vlan', summary=vlan_summary,
+                                        child_detail='not-found'),
+                         'bundled-observed-no-standalone-inference')
+        self.assertNotIn('servers', summary)
+        self.assertNotIn('server', vlan_summary)
+
+    def test_no_visible_match_never_means_permission_to_order(self):
+        from ci.subscription_observation import classify_inventory
+        result = classify_inventory()
+        self.assertEqual(result, {'package': 'no-visible-match', 'network': (),
+                                  'decision': 'observation-only-no-order-authority'})
+        summary, _ = self.network_pair('ip')
+        duplicate = classify_inventory(package_links=[{}, {}], network_rows=[summary, summary],
+                                       expected_owner=ACCOUNT)
+        self.assertEqual(duplicate['package'], 'hold-duplicate-links')
+        self.assertEqual(duplicate['network'], ('detail-required', 'hold-duplicate'))
+        self.assertEqual(duplicate['decision'], 'observation-only-no-order-authority')
+
+    def test_pool_child_unknown_and_occupied_are_conservative(self):
+        from ci.subscription_observation import network_detail
+        summary, base = self.network_pair('vlan')
+        self.assertEqual(network_detail(dict(base, allocation_pools=None), ACCOUNT, kind='vlan',
+                                        summary=summary),
+                         'hold-pool-unknown')
+        self.assertEqual(network_detail(dict(base, allocation_pools=[{'id': 'p', 'name': 'n'}]),
+                                        ACCOUNT, kind='vlan', summary=summary), 'hold-pool-malformed')
+        self.assertEqual(network_detail(dict(base, servers=['occupied']), ACCOUNT, kind='vlan',
+                                        summary=summary),
+                         'hold-attached-or-unknown')
+        self.assertEqual(network_detail(base, ACCOUNT, kind='vlan', summary=summary,
+                                        child_detail='unrecognized'),
+                         'hold-child-state-unknown')
+        self.assertEqual(network_detail(base, ACCOUNT, kind='vlan', summary=summary,
+                                        visible_ids={924}), 'hold-child-visible-or-duplicate')
+        self.assertEqual(network_detail(dict(base, is_bundled=False), ACCOUNT, kind='vlan',
+                                        summary=summary), 'unbundled-observed-not-authorizing')
+        self.assertEqual(network_detail(base, ACCOUNT, kind='vlan', summary=summary),
+                         'bundled-observed-no-standalone-inference')
+
+    def test_verified_package_flags_and_mapping_are_required(self):
+        from ci.subscription_observation import package_slot
+        link = self.package_link()
+        for change in ({'usable': False}, {'policy_bound': False},
+                       {'bind_on_create': False}, {'unavailable_reason': 'busy'},
+                       {'offering': 'basic_m'}):
+            self.assertNotEqual(package_slot(dict(link, **change), 817, status='active',
+                                             expected_resource='vrouter_basic_s'),
+                                'active-usable-observed')
+
+    def test_verified_ipv4_and_vlan_shapes_and_pool_description(self):
+        from ci.subscription_observation import network_detail
+        ip_summary, ip_detail = self.network_pair('ip')
+        vlan_summary, vlan_detail = self.network_pair('vlan')
+        self.assertEqual(network_detail(ip_detail, ACCOUNT, kind='ip', summary=ip_summary),
+                         'bundled-observed-no-standalone-inference')
+        self.assertEqual(network_detail(vlan_detail, ACCOUNT, kind='vlan', summary=vlan_summary),
+                         'bundled-observed-no-standalone-inference')
+        wrong = dict(ip_detail)
+        wrong.pop('server')
+        wrong['servers'] = []
+        self.assertEqual(network_detail(wrong, ACCOUNT, kind='ip', summary=ip_summary),
+                         'hold-malformed')
+
+    def test_ip_address_and_vlan_uuid_identifiers_are_distinct(self):
+        from ci.subscription_observation import classify_inventory
+        ip_summary, _ = self.network_pair('ip')
+        vlan_summary, _ = self.network_pair('vlan')
+        self.assertEqual(classify_inventory(network_rows=[ip_summary, vlan_summary],
+                                            expected_owner=ACCOUNT)['network'],
+                         ('detail-required', 'detail-required'))
+        bad = dict(ip_summary, uuid=str(UUID(int=829)))
+        self.assertEqual(classify_inventory(network_rows=[bad], expected_owner=ACCOUNT)['network'],
+                         ('hold-malformed',))
+
+    def test_unknown_sku_and_replaced_field_are_not_usable(self):
+        from ci.subscription_observation import package_slot
+        unknown = self.package_link(resource='unexpected', offering='unexpected')
+        self.assertEqual(package_slot(unknown, 817, status='active'), 'hold-resource-unknown')
+        changed = self.package_link()
+        changed['replacement'] = changed.pop('features')
+        self.assertEqual(package_slot(changed, 817, status='active'), 'hold-malformed')
+
+    def test_canonical_identifiers_not_just_matching_uri(self):
+        from ci.subscription_observation import network_detail
+        for kind, key in (('ip', '2001:db8::1'), ('vlan', 'not-a-uuid'),
+                          ('vlan', str(UUID(int=0)))):
+            summary, detail = self.network_pair(kind)
+            path = '/api/2.0/' + kind + 's/' + key + '/'
+            for row in (summary, detail):
+                row.update(uuid=key, resource_uri=path)
+            self.assertEqual(network_detail(detail, ACCOUNT, kind=kind, summary=summary),
+                             'hold-summary-identity')
+
+    def test_absolute_and_relative_uri_aliases_do_not_duplicate_capacity(self):
+        from ci.subscription_observation import classify_inventory
+        summary, _ = self.network_pair('ip')
+        alternate = dict(summary, resource_uri='https://next.cloudsigma.com' + summary['resource_uri'])
+        result = classify_inventory(network_rows=[summary, alternate], expected_owner=ACCOUNT)
+        self.assertEqual(result['network'], ('detail-required', 'hold-duplicate'))

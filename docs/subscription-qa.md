@@ -91,6 +91,49 @@ independently reviewed evidence; there is no force switch:
   `basic_s` → `vrouter_basic_s`, `basic_m` → `vrouter_basic_m`, `basic_l` →
   `vrouter_basic_l`. Shared dependencies are `ip` and `vlan` only.
 
+## Read-only grant observations (no authorization)
+
+`ci/subscription_observation.py` is an isolated pure classifier for sanitized,
+already-observed records. It makes no SDK calls and is deliberately not imported
+by the order/admission path. Its labels describe only visible facts and never
+mean permission to order, attach, renew, infer parent/child semantics, or certify
+isolation/custody. `no-visible-match` is not `missing` evidence and never grants
+order authority. Keep it separate from the reviewed `Evidence`/`Slot` pipeline.
+
+Provider observations vary by endpoint and timing. A package slot used in the
+current active observation had a specific 17-field contract: identity/resource,
+renewal and availability flags/reason, offering and five policy dictionaries,
+three quantities, and expiry. The observer requires that exact field set and
+expected resource, a positive exact integer ID (not bool), explicit subscription
+status, well-typed flags, a usable link with no unavailable reason, and exact
+integer amount/used/available arithmetic (Python booleans are rejected). Same-
+cardinality unknown fields, missing fields, or SKU drift are holds. Expiry is
+observational only; a separately authorized join must compare it with the
+request, including the provider's millisecond-truncated package-link timestamp.
+Do not copy private IDs or values into fixtures. An inactive or scheduled row
+with a free link is a hold, not a gap: wait for a separately authorized read;
+never re-purchase because activation appears delayed. Expired, full,
+inconsistent, unknown-status, duplicate, or unrecognized shapes are not order
+instructions.
+
+IP and VLAN summaries have distinct exact shapes: IP has `server`,
+`vmware_server`, `virtual_router`, `alias_servers` and
+`alias_attachment_count` (not `servers`); VLAN has `servers` and
+`virtual_routers` (not `server`). Both require owner/location/target identity
+joins to detail; never pair detail by array position. The observer requires
+canonical resource and hidden-child URIs, exact detail fields, owner match,
+empty grantees and attachments, and one well-shaped pool dictionary. A detailed
+owned allocation observed with `is_bundled=true`, hidden child detail, and a
+nonempty allocation-pool summary is still a bundled observation; no standalone
+purchase can be inferred. A child-detail 404 does not establish absence,
+renewal behavior, parentage, or transferability. Duplicate resources/children,
+wrong owner or location, unknown bundle state, malformed pool, grantees,
+attachment, unsupported child state, and alias/router use remain holds. Even an
+explicitly unbundled observation is not attachment authority. Provider-specific
+facts and synthetic fixtures must not be conflated; current provider facts are
+summarized in the private dated report, not encoded as realistic identifiers
+here.
+
 ## Non-target resources
 
 The NEXT price catalogue distinguishes `intel_cpu`, `intel_mem`, `obj_nvme`,
