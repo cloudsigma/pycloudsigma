@@ -43,7 +43,8 @@ def fixture():
         archive.addfile(info, io.BytesIO(metadata))
     blobs = {wheel: out.getvalue(), sdist: tarout.getvalue()}
     m = {
-        "schema": 1,
+        "schema": 2,
+        "promoter": {"login": "synthetic-promoter", "id": 900001},
         "project": "cloudsigma",
         "version": ver,
         "tag": "v" + ver,
@@ -130,8 +131,8 @@ class Tests(unittest.TestCase):
                         "event": "push",
                         "head_branch": "master",
                         "head_sha": "c" * 40,
-                        "actor": {"id": r.ACTOR_ID},
-                        "triggering_actor": {"id": r.ACTOR_ID},
+                        "actor": {"id": 900001, "login": "synthetic-promoter", "type": "User"},
+                        "triggering_actor": {"id": 900001, "login": "synthetic-promoter", "type": "User"},
                     }
                 pin = next(
                     x for x in m["qualification"].values() if str(x["run_id"]) in u
@@ -199,7 +200,7 @@ class Tests(unittest.TestCase):
             r.verify(
                 m,
                 "c" * 40,
-                r.ACTOR_ID,
+                900001,
                 1,
                 "push",
                 "master",
@@ -242,6 +243,14 @@ class Tests(unittest.TestCase):
             mutate(m)
             with self.subTest(m=m), self.assertRaises(r.Refusal):
                 r.validate(m)
+        for promoter in ({"login": "rjcloudsigma", "id": 8023624},
+                         {"login": "bad--login", "id": 900001},
+                         {"login": "synthetic-promoter", "id": True}):
+            m = dict(self.m, promoter=promoter)
+            with self.subTest(promoter=promoter), self.assertRaises(r.Refusal):
+                r.validate(m)
+        with self.assertRaises(r.Refusal):
+            r.validate(dict(self.m, schema=1))
 
     def test_reject_run_attempt_fork_and_actor(self):
         args = (
@@ -261,7 +270,7 @@ class Tests(unittest.TestCase):
                 self.subTest(attempt=attempt, event=event, actor=actor),
                 self.assertRaises(r.Refusal),
             ):
-                r.context(attempt, event, *args, actor)
+                r.context(attempt, event, *args, actor, 900001)
         with self.assertRaises(r.Refusal):
             r.context(
                 1,
@@ -272,7 +281,8 @@ class Tests(unittest.TestCase):
                 "c" * 40,
                 "c" * 40,
                 True,
-                r.ACTOR_ID,
+                900001,
+                900001,
             )
         with self.assertRaises(r.Refusal):
             r.context(
@@ -284,7 +294,8 @@ class Tests(unittest.TestCase):
                 "c" * 40,
                 "d" * 40,
                 True,
-                r.ACTOR_ID,
+                900001,
+                900001,
             )
         with self.assertRaises(r.Refusal):
             r.context(
@@ -296,7 +307,8 @@ class Tests(unittest.TestCase):
                 "c" * 40,
                 "c" * 40,
                 False,
-                r.ACTOR_ID,
+                900001,
+                900001,
             )
 
     def test_reject_stage_mutation_and_extra(self):
@@ -421,9 +433,10 @@ class PromotionTests(unittest.TestCase):
         self.push = dict(ref="refs/heads/master", before=self.m["commit"], after=self.master,
                          created=False, deleted=False, forced=False)
         self.event.write_text(json.dumps(self.push))
-        self.env = dict(GITHUB_REPOSITORY=r.REPO, GITHUB_REPOSITORY_ID=str(r.REPO_ID),
-                        GITHUB_REPOSITORY_OWNER_ID=str(r.ORG_ID), GITHUB_ACTOR=r.ACTOR,
-                        GITHUB_TRIGGERING_ACTOR=r.ACTOR, GITHUB_ACTOR_ID=str(r.ACTOR_ID),
+        self.env = dict(PYPI_PROMOTER_LOGIN="synthetic-promoter", PYPI_PROMOTER_ID="900001",
+                        GITHUB_REPOSITORY=r.REPO, GITHUB_REPOSITORY_ID=str(r.REPO_ID),
+                        GITHUB_REPOSITORY_OWNER_ID=str(r.ORG_ID), GITHUB_ACTOR="synthetic-promoter",
+                        GITHUB_TRIGGERING_ACTOR="synthetic-promoter", GITHUB_ACTOR_ID="900001",
                         GITHUB_RUN_ATTEMPT="1", GITHUB_REF_PROTECTED="true", GITHUB_SHA=self.master,
                         GITHUB_REF_NAME="master", GITHUB_REF="refs/heads/master", GITHUB_EVENT_NAME="push",
                         GITHUB_WORKFLOW_REF=r.REPO + "/" + r.WORKFLOW + "@refs/heads/master",
@@ -446,9 +459,15 @@ class PromotionTests(unittest.TestCase):
     def api(self, url):
         if url.endswith("/pulls?per_page=100"):
             repo = dict(id=r.REPO_ID)
-            return [dict(merged_at="synthetic", merge_commit_sha=self.master, state="closed",
-                         user=dict(id=r.ACTOR_ID), head=dict(repo=repo),
+            return [dict(number=12345, merged_at="synthetic", merge_commit_sha=self.master, state="closed",
+                         user=dict(id=r.ACTOR_ID, login=r.ACTOR, type="User"), head=dict(repo=repo, sha="synthetic-head", ref="promotion"),
                          base=dict(repo=repo, ref="master", sha=self.m["commit"]))]
+        if url.endswith("/pulls/12345"):
+            repo = dict(id=r.REPO_ID)
+            return dict(number=12345, merged_at="synthetic", merge_commit_sha=self.master, state="closed",
+                        user=dict(id=r.ACTOR_ID, login=r.ACTOR, type="User"), merged_by=dict(login="synthetic-promoter", id=900001, type="User"),
+                        head=dict(repo=repo, sha="synthetic-head", ref="promotion"),
+                        base=dict(repo=repo, ref="master", sha=self.m["commit"]))
         if url == r.API + "/commits/" + self.master:
             return dict(parents=[dict(sha=self.m["commit"])],
                         files=[dict(filename=r.MANIFEST, status="added")])
@@ -457,8 +476,10 @@ class PromotionTests(unittest.TestCase):
             prefix = r.API + "/actions/runs/" + str(rid)
             path, wid, trigger = r.QUALIFIERS[kind]
             if url == prefix:
-                return dict(id=rid, workflow_id=wid, path=path, event=trigger, actor=dict(id=r.ACTOR_ID),
-                            triggering_actor=dict(id=r.ACTOR_ID), head_sha=self.m["commit"], run_attempt=1)
+                run_actor = dict(id=r.ACTOR_ID, login=r.ACTOR, type="User")
+                return dict(id=rid, workflow_id=wid, path=path, event=trigger,
+                            actor=run_actor, triggering_actor=run_actor.copy(),
+                            head_sha=self.m["commit"], run_attempt=1)
             if url == prefix + "/attempts/1/jobs?per_page=100":
                 jobs = [dict(name=name, status="completed", conclusion="success", head_sha=self.m["commit"],
                              run_id=rid, steps=[dict(name=label, conclusion="skipped" if self.skipped else "success")
@@ -485,6 +506,16 @@ class PromotionTests(unittest.TestCase):
             self.command("complete")
             state.assert_called_with(self.m, "complete")
 
+    def test_run_verify_binds_exact_context_to_full_verifier(self):
+        with patch.object(r, "official_evidence"), patch.object(r, "public_state"), \
+                patch.object(r, "verify", wraps=r.verify) as full_verify:
+            r.run_verify(self.m)
+        full_verify.assert_called_once_with(
+            self.m, self.master, 900001, 1, "push", "master",
+            r.REPO + "/" + r.WORKFLOW + "@refs/heads/master", self.master,
+            workflow_sha=self.master, protected=True,
+        )
+
     def test_ordinary_merge_wrong_actor_and_manual_publish_refused(self):
         for change in (dict(GITHUB_TRIGGERING_ACTOR="other"), dict(GITHUB_REF_PROTECTED="false"),
                        dict(GITHUB_REPOSITORY_ID="12"), dict(GITHUB_WORKFLOW_SHA="c" * 40),
@@ -496,6 +527,45 @@ class PromotionTests(unittest.TestCase):
             with self.assertRaises(r.Refusal):
                 self.command("verify")
         self.assertFalse(self.folder.exists())
+
+    def test_role_separation_and_pr_identity_guards(self):
+        self.command("verify")  # full positive synthetic manifest-push path
+        for key, value in (("GITHUB_ACTOR", "rjcloudsigma"),
+                           ("GITHUB_TRIGGERING_ACTOR", "rjcloudsigma"),
+                           ("GITHUB_ACTOR_ID", "900002")):
+            original = os.environ[key]
+            os.environ[key] = value
+            try:
+                with self.subTest(run_identity=key), self.assertRaises(r.Refusal):
+                    self.command("verify")
+            finally:
+                os.environ[key] = original
+        for login, ident in (("", "900001"), ("synthetic-promoter", ""),
+                             ("synthetic-promoter", "900002"), ("synthetic-promoter", "0900001"),
+                             ("rjcloudsigma", "8023624"), ("synthetic-promoter", "8023624")):
+            with self.subTest(login=login, ident=ident), patch.dict(
+                    os.environ, {"PYPI_PROMOTER_LOGIN": login, "PYPI_PROMOTER_ID": ident}), \
+                    self.assertRaises(r.Refusal):
+                self.command("verify")
+        for key, value in (("merged_by", dict(login=r.ACTOR, id=r.ACTOR_ID, type="User")),
+                           ("merged_by", dict(login="synthetic-promoter", id=900001, type="Bot")),
+                           ("user", dict(id=900001))):
+            response = self.api(r.API + "/pulls/12345")
+            response[key] = value
+            with patch.object(r, "obj", side_effect=lambda url, obj=response:
+                              obj if url.endswith("/pulls/12345") else self.api(url)), \
+                    self.subTest(pr_field=key, value=value), self.assertRaises(r.Refusal):
+                r.official_evidence(self.m, self.master, "push")
+
+    def test_manual_rehearsal_needs_no_promoter_assignment(self):
+        for k, v in {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_ACTOR": r.ACTOR,
+                     "GITHUB_TRIGGERING_ACTOR": r.ACTOR, "GITHUB_ACTOR_ID": str(r.ACTOR_ID)}.items():
+            os.environ[k] = v
+        with patch.dict(os.environ, {"VERIFY_ONLY": "true", "PYPI_PROMOTER_LOGIN": "",
+                                     "PYPI_PROMOTER_ID": "", "GITHUB_EVENT_NAME": "workflow_dispatch",
+                                     "GITHUB_ACTOR": r.ACTOR, "GITHUB_TRIGGERING_ACTOR": r.ACTOR,
+                                     "GITHUB_ACTOR_ID": str(r.ACTOR_ID), "GITHUB_REF_NAME": "master"}):
+            self.command("verify")
 
     def test_qualification_jobs_are_not_optional(self):
         self.partial = True

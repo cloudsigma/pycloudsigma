@@ -76,17 +76,26 @@ def validate(m):
             "commit",
             "assets",
             "qualification",
+            "promoter",
         },
         "manifest schema",
     )
     need(
-        type(m["schema"]) is int and m["schema"] == 1
+        type(m["schema"]) is int and m["schema"] == 2
         and m["project"] == "cloudsigma"
         and m["repository"] == REPO
         and m["repository_id"] == REPO_ID
         and m["owner_id"] == ORG_ID,
         "identity",
     )
+    promoter = m["promoter"]
+    need(type(promoter) is dict and set(promoter) == {"login", "id"}
+         and type(promoter["login"]) is str
+         and re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?", promoter["login"])
+         and not re.search(r"--", promoter["login"])
+         and type(promoter["id"]) is int and promoter["id"] > 0 and promoter["id"] != ACTOR_ID
+         and promoter["login"].lower() != ACTOR,
+         "separate human promoter")
     need(
         re.fullmatch(r"3\.[1-9][0-9]*\.(?:0|[1-9][0-9]*)", m["version"])
         and m["version"] not in {"3.0.0"},
@@ -142,8 +151,10 @@ def load_bytes(data):
 
 
 def context(
-    attempt, event, branch, workflow, sha, master, workflow_sha, protected, actor
+    attempt, event, branch, workflow, sha, master, workflow_sha, protected, actor,
+    promoter_id,
 ):
+    expected_id = ACTOR_ID if event == "workflow_dispatch" else promoter_id
     need(
         attempt == 1
         and event in {"push", "workflow_dispatch"}
@@ -152,7 +163,7 @@ def context(
         and sha == master
         and workflow_sha == master
         and protected is True
-        and actor == ACTOR_ID,
+        and actor == expected_id,
         "run context",
     )
 
@@ -223,6 +234,7 @@ def verify(
     protected=False,
 ):
     validate(m)
+    promoter_id = m["promoter"]["id"]
     need(workflow in (WORKFLOW, REPO + "/" + WORKFLOW + "@refs/heads/master"), "workflow ref")
     workflow = WORKFLOW
     context(
@@ -235,6 +247,7 @@ def verify(
         workflow_sha or "",
         protected,
         actor,
+        promoter_id,
     )
     rehearsal = event == "workflow_dispatch" and os.environ.get("VERIFY_ONLY") == "true"
     need(event == "push" or rehearsal, "event")
@@ -254,8 +267,12 @@ def verify(
         and run["event"] == event
         and run["head_branch"] == "master"
         and run["head_sha"] == master
-        and run["actor"]["id"] == ACTOR_ID
-        and run["triggering_actor"]["id"] == ACTOR_ID,
+        and run["actor"]["id"] == (ACTOR_ID if event == "workflow_dispatch" else m["promoter"]["id"])
+        and run["actor"]["login"] == (ACTOR if event == "workflow_dispatch" else m["promoter"]["login"])
+        and run["actor"]["type"] == "User"
+        and run["triggering_actor"]["id"] == run["actor"]["id"]
+        and run["triggering_actor"]["login"] == run["actor"]["login"]
+        and run["triggering_actor"]["type"] == "User",
         "official run",
     )
     br = obj(API + "/branches/master")
@@ -456,6 +473,8 @@ def stage(m, source, dest):
 
 
 def official_evidence(m, master, event):
+    promoter_login = m["promoter"]["login"]
+    promoter_id = m["promoter"]["id"]
     ref = obj(API + "/commits/" + master)
     need(len(ref["parents"]) == 1 and ref["parents"][0]["sha"] == m["commit"], "release is not immediate parent")
     need(len(ref["files"]) == 1 and ref["files"][0]["filename"] == MANIFEST
@@ -471,13 +490,32 @@ def official_evidence(m, master, event):
     need(pr["merged_at"] and pr["merge_commit_sha"] == master and pr["state"] == "closed"
          and pr["base"]["ref"] == "master" and pr["base"]["sha"] == m["commit"]
          and pr["base"]["repo"]["id"] == pr["head"]["repo"]["id"] == REPO_ID
-         and pr["user"]["id"] == ACTOR_ID, "promotion PR")
+         and pr["user"]["id"] == ACTOR_ID and pr["user"]["login"] == ACTOR
+         and pr["user"]["type"] == "User", "promotion PR")
+    number = pr["number"]
+    need(type(number) is int and number > 0, "promotion PR number")
+    exact_pr = obj(API + "/pulls/" + str(number))
+    need(exact_pr["number"] == number and exact_pr["merged_at"] == pr["merged_at"]
+         and exact_pr["merge_commit_sha"] == master and exact_pr["state"] == "closed"
+         and exact_pr["base"]["ref"] == "master" and exact_pr["base"]["sha"] == m["commit"]
+         and exact_pr["base"]["repo"]["id"] == exact_pr["head"]["repo"]["id"] == REPO_ID
+         and exact_pr["user"]["id"] == ACTOR_ID and exact_pr["user"]["login"] == ACTOR
+         and exact_pr["user"]["type"] == "User"
+         and exact_pr["head"]["sha"] == pr["head"]["sha"]
+         and exact_pr["head"]["ref"] == pr["head"]["ref"]
+         and (event != "push" or (
+             exact_pr["merged_by"]["login"] == promoter_login
+             and exact_pr["merged_by"]["id"] == promoter_id
+             and exact_pr["merged_by"]["type"] == "User")),
+         "manifest-only PR and separate merger")
     for kind, pin in m["qualification"].items():
         url = API + "/actions/runs/" + str(pin["run_id"])
         run = obj(url)
         path, wid, trigger = QUALIFIERS[kind]
         need(run["workflow_id"] == wid and run["path"] == path and run["event"] == trigger
              and run["actor"]["id"] == run["triggering_actor"]["id"] == ACTOR_ID
+             and run["actor"]["login"] == run["triggering_actor"]["login"] == ACTOR
+             and run["actor"]["type"] == run["triggering_actor"]["type"] == "User"
              and run["head_sha"] == m["commit"] and run["run_attempt"] == 1,
              "wrong qualification authority")
         page = obj(url + "/attempts/1/jobs?per_page=100")
@@ -521,14 +559,40 @@ def run_verify(m):
     env = os.environ
     master = env["GITHUB_SHA"]
     event = env["GITHUB_EVENT_NAME"]
+    promoter = m["promoter"]
+    configured_login = env.get("PYPI_PROMOTER_LOGIN", "")
+    configured_id = env.get("PYPI_PROMOTER_ID", "")
+    if event == "push":
+        need(type(configured_login) is str
+             and re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?", configured_login)
+             and re.fullmatch(r"[1-9][0-9]*", configured_id)
+             and int(configured_id) == promoter["id"]
+             and configured_login == promoter["login"]
+             and configured_login.lower() != ACTOR,
+             "promoter configuration")
+    else:
+        configured_login, configured_id = ACTOR, str(ACTOR_ID)
     need(env["GITHUB_REPOSITORY"] == REPO and env["GITHUB_REPOSITORY_ID"] == str(REPO_ID)
          and env["GITHUB_REPOSITORY_OWNER_ID"] == str(ORG_ID)
-         and env["GITHUB_ACTOR"] == env["GITHUB_TRIGGERING_ACTOR"] == ACTOR
+         and env["GITHUB_ACTOR"] == env["GITHUB_TRIGGERING_ACTOR"] ==
+             (ACTOR if event == "workflow_dispatch" else configured_login)
+         and env["GITHUB_ACTOR_ID"] == configured_id
+         and env["GITHUB_RUN_ATTEMPT"] == "1"
          and env["GITHUB_REF"] == "refs/heads/master" and env["GITHUB_REF_PROTECTED"] == "true"
          and env["GITHUB_WORKFLOW_REF"] == REPO + "/" + WORKFLOW + "@refs/heads/master"
          and env["GITHUB_WORKFLOW_SHA"] == master and re.fullmatch("[a-f0-9]{40}", master), "runner identity")
-    data = verify(m, master, int(env["GITHUB_ACTOR_ID"]), int(env["GITHUB_RUN_ATTEMPT"]), event,
-                  env["GITHUB_REF_NAME"], env["GITHUB_WORKFLOW_REF"], master, True)
+    data = verify(
+        m,
+        master,
+        int(env["GITHUB_ACTOR_ID"]),
+        int(env["GITHUB_RUN_ATTEMPT"]),
+        event,
+        env["GITHUB_REF_NAME"],
+        env["GITHUB_WORKFLOW_REF"],
+        master,
+        workflow_sha=env["GITHUB_WORKFLOW_SHA"],
+        protected=env["GITHUB_REF_PROTECTED"] == "true",
+    )
     official_evidence(m, master, event)
     public_state(m, "absent")
     return data

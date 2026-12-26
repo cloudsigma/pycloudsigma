@@ -2,13 +2,14 @@
 
 This workflow is deliberately dormant until a distinct reviewed protected-master change introduces `releases/pypi/final.json`. No such manifest is included here. This implementation does not promote v3.0.0, any 2.x release, pre-release, alias, RC, tag event, draft, rerun, fork, PR, or manually requested publication. `workflow_dispatch` is verification-only (`verify_only=true`); it never enters the publish job. A future manifest-only push is the sole publication trigger.
 
-## Evidence schema (schema 1)
+## Evidence schema (schema 2)
 
 The manifest is committed only after the SDK release has completed and independently qualified. Example values below are synthetic test data, not valid production release evidence:
 
 ```json
 {
-  "schema": 1,
+  "schema": 2,
+  "promoter": {"login": "synthetic-promoter", "id": 900001},
   "project": "cloudsigma",
   "version": "3.4.2",
   "tag": "v3.4.2",
@@ -29,13 +30,13 @@ The manifest is committed only after the SDK release has completed and independe
 }
 ```
 
-Real future release must supply exact API IDs, full signed source commit, immutable asset IDs and byte pins, and exact successful first-attempt qualification run IDs. Helper verifies the repo/owner IDs, official run/actor/trigger, exact protected master workflow SHA, manifest-only commit, annotated signed tag and signed source commit, published non-draft/non-prerelease release, exact release asset inventory and API digests, downloaded bytes, qualification runs, and PyPI project/version vacancy. Only wheel and sdist are permitted; no rebuild occurs in the release job. Asset lookup is by exact official API ID, no user-provided URLs.
+Real future release must supply exact API IDs, full signed source commit, immutable asset IDs and byte pins, exact successful first-attempt qualification run IDs, and the same nominated human promoter login/ID in schema 2 and repository variables `PYPI_PROMOTER_LOGIN` and `PYPI_PROMOTER_ID`. Both values must be deliberately configured by the repository owner to a distinct human already authorized to merge; this change does not nominate anyone or configure either variable. The login must be well-formed and match exactly across the manifest, repository variable, run identities, and merge record; the ID must be a positive canonical decimal integer. Push actor and triggering actor, the official run actor/triggering actor (`User`), exact manifest PR merger, and both configured/manifest identities must agree. The associated manifest PR author remains `rjcloudsigma`; source release author/uploader and qualification authorities remain `rjcloudsigma`. Exact PR details are fetched by associated PR number to verify `merged_by`. Rob may still run `workflow_dispatch` with `verify_only=true` without any promoter designation; it remains verification-only and cannot publish. Helper verifies the repo/owner IDs, official run/actor/trigger, exact protected master workflow SHA, manifest-only commit, annotated signed tag and signed source commit, published non-draft/non-prerelease release, exact release asset inventory and API digests, downloaded bytes, qualification runs, and PyPI project/version vacancy. Only wheel and sdist are permitted; no rebuild occurs in the release job. Asset lookup is by exact official API ID, no user-provided URLs.
 
 ## Job boundary and actions
 
 Top-level permissions are empty. Unprivileged verification has only `contents: read` and runs before deployment. Approval-gated `pypi` is the only job with `id-token: write`; it has no checkout, dependency install, build, arbitrary input URL, or manual token exchange. It bootstraps reviewed helper bytes from raw.githubusercontent.com at the exact triggering full SHA, without redirect following, and checks a fixed SHA256. It independently repeats source/evidence/PyPI checks after approval. It stages exact bytes into isolated single-file directories, publishes wheel first, then requires exact wheel-only PyPI readback before sdist. Pinned PyPA action `pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086`, attestations on, verbose off, no credentials, and no skip-existing.
 
-A final `always()` reconciliation runs after the last publish step. It is read-only; it must not retry or repair. Operators must independently reconcile both package files, hashes, metadata and provenance after every outcome. A wheel-only intermediate is a hold, never permission to resume automatically. A conflict, missing evidence, uncertain response, cancellation, or mismatch requires an incident and no retry/repair.
+The unprivileged verifier and the post-approval publisher both recheck the same distinct-human promoter gate; the post-approval path also retains the sole-immediate-parent manifest check. No alternate identity is accepted for source, release assets, qualification, or PR authorship. A final `always()` reconciliation runs after the last publish step. It is read-only; it must not retry or repair. Operators must independently reconcile both package files, hashes, metadata and provenance after every outcome. A wheel-only intermediate is a hold, never permission to resume automatically. A conflict, missing evidence, uncertain response, cancellation, or mismatch requires an incident and no retry/repair.
 
 The pinned PyPA action still has the previously reviewed supplier limitations: action source is pinned but its container reference is SHA-named rather than an enforced image digest; its OIDC Requests flow can follow redirects; Twine can retry bounded same-byte POSTs after 5xx. This workflow does not manually exchange tokens or implement a submission retry. These limitations are not represented as solved; owner must establish and review suitable upstream/runtime trust controls and validate PyPI project trust before activation. Do not interpret HTTP 200 idempotent behavior as proof of insertion or provenance.
 
@@ -71,8 +72,9 @@ Before activation, the owner must verify exact existing Trusted Publisher settin
    and publish the stable GitHub release at the exact full source SHA with
    **only** the reviewed wheel and source archive as attached assets. Keep
    checksums in the notes and approved evidence, not a third attachment.
-5. A separate protected PR by the designated operator adds or replaces only
-   `releases/pypi/final.json`. Verify every ID, digest, size, release asset,
+5. A separate protected PR authored by Rob adds or replaces only
+   `releases/pypi/final.json`; the distinct nominated human promoter merges it.
+   Verify every ID, digest, size, release asset,
    workflow and capture on that PR. Only merge after independent review and
    confirmation of the controls above. Squash so the source commit is the sole
    parent of the signed manifest commit. Do not mix a manifest with code or
