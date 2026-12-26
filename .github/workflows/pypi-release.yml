@@ -19,9 +19,14 @@ jobs:
     if: >-
       github.repository == 'cloudsigma/pycloudsigma' && github.repository_id == '10505964' &&
       github.ref == 'refs/heads/master' && github.ref_protected && github.run_attempt == '1' &&
-      github.actor_id == '8023624' && github.actor == 'rjcloudsigma' &&
-      github.triggering_actor == 'rjcloudsigma' && github.workflow_sha == github.sha &&
-      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.verify_only))
+      github.workflow_sha == github.sha &&
+      ((github.event_name == 'workflow_dispatch' && inputs.verify_only &&
+        github.actor_id == '8023624' && github.actor == 'rjcloudsigma' &&
+        github.triggering_actor == 'rjcloudsigma') ||
+       (github.event_name == 'push' && vars.PYPI_PROMOTER_LOGIN != '' && vars.PYPI_PROMOTER_ID != '' &&
+        vars.PYPI_PROMOTER_LOGIN != 'rjcloudsigma' && vars.PYPI_PROMOTER_ID != '8023624' &&
+        github.actor == vars.PYPI_PROMOTER_LOGIN && github.triggering_actor == vars.PYPI_PROMOTER_LOGIN &&
+        github.actor_id == vars.PYPI_PROMOTER_ID))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions: {contents: read}
@@ -36,6 +41,8 @@ jobs:
         id: digest
         env:
           VERIFY_ONLY: ${{ inputs.verify_only }}
+          PYPI_PROMOTER_LOGIN: ${{ vars.PYPI_PROMOTER_LOGIN }}
+          PYPI_PROMOTER_ID: ${{ vars.PYPI_PROMOTER_ID }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -53,8 +60,11 @@ jobs:
       github.event_name == 'push' && github.repository == 'cloudsigma/pycloudsigma' &&
       github.repository_id == '10505964' && github.ref == 'refs/heads/master' &&
       github.ref_protected && github.run_attempt == '1' && github.workflow_sha == github.sha &&
-      github.actor_id == '8023624' && github.actor == 'rjcloudsigma' &&
-      github.triggering_actor == 'rjcloudsigma' && needs.verify.outputs.manifest_digest != ''
+      github.actor_id != '8023624' && github.actor != 'rjcloudsigma' &&
+      github.triggering_actor == github.actor && vars.PYPI_PROMOTER_LOGIN != '' &&
+      vars.PYPI_PROMOTER_ID != '' && vars.PYPI_PROMOTER_LOGIN != 'rjcloudsigma' &&
+      vars.PYPI_PROMOTER_ID != '8023624' && github.actor == vars.PYPI_PROMOTER_LOGIN &&
+      github.actor_id == vars.PYPI_PROMOTER_ID && needs.verify.outputs.manifest_digest != ''
     environment: pypi
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -63,6 +73,8 @@ jobs:
       - name: Recheck exact source and original release files after approval
         env:
           VERIFY_DIGEST: ${{ needs.verify.outputs.manifest_digest }}
+          PYPI_PROMOTER_LOGIN: ${{ vars.PYPI_PROMOTER_LOGIN }}
+          PYPI_PROMOTER_ID: ${{ vars.PYPI_PROMOTER_ID }}
         run: |
           set -euo pipefail
           umask 077
@@ -73,7 +85,7 @@ jobs:
           assert re.fullmatch('[0-9a-f]{40}', sha) and sha == os.environ['GITHUB_WORKFLOW_SHA']
           dest = Path(os.environ['RUNNER_TEMP']) / 'release-check'
           dest.mkdir(mode=0o700)
-          for path, pin in [('ci/release_pypi.py', 'f5aea14eb3f588e4f6b19b1e39e8d321415d071cc49787fa1d0db966e4b869c5'),
+          for path, pin in [('ci/release_pypi.py', '5154f96152b2b23cee0bd995a7211b58c4800cc741e260164496db05e630cc9d'),
                             ('releases/pypi/final.json', os.environ['VERIFY_DIGEST'])]:
               conn = http.client.HTTPSConnection('raw.githubusercontent.com', timeout=15)
               conn.request('GET', '/cloudsigma/pycloudsigma/' + sha + '/' + path,
@@ -103,7 +115,7 @@ jobs:
         run: |
           set -euo pipefail
           root="$RUNNER_TEMP/release-check"
-          test "$(sha256sum "$root/release_pypi.py" | cut -d' ' -f1)" = 'f5aea14eb3f588e4f6b19b1e39e8d321415d071cc49787fa1d0db966e4b869c5'
+          test "$(sha256sum "$root/release_pypi.py" | cut -d' ' -f1)" = '5154f96152b2b23cee0bd995a7211b58c4800cc741e260164496db05e630cc9d'
           test "$(sha256sum "$root/final.json" | cut -d' ' -f1)" = "$VERIFY_DIGEST"
           python3 -I -S -B "$root/release_pypi.py" wheel "$root/final.json" "$GITHUB_WORKSPACE/release-assets"
       - name: Publish verified source distribution
@@ -133,6 +145,6 @@ jobs:
             curl -q --fail --silent --show-error --proto '=https' --noproxy '*' --max-time 20 --max-filesize 65536 \
               "$base/$file" -o "$root/${file##*/}"
           done
-          test "$(sha256sum "$root/release_pypi.py" | cut -d' ' -f1)" = 'f5aea14eb3f588e4f6b19b1e39e8d321415d071cc49787fa1d0db966e4b869c5'
+          test "$(sha256sum "$root/release_pypi.py" | cut -d' ' -f1)" = '5154f96152b2b23cee0bd995a7211b58c4800cc741e260164496db05e630cc9d'
           test "$(sha256sum "$root/final.json" | cut -d' ' -f1)" = "$VERIFY_DIGEST"
           python3 -I -S -B "$root/release_pypi.py" complete "$root/final.json"
