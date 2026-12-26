@@ -1133,3 +1133,74 @@ class CatalogueQA(unittest.TestCase):
         self.assertEqual(classify(view, Evidence(), p.at)[S], 'hold')
         with self.assertRaises(Hold):
             candidates(view)
+
+
+class GrantObservationQA(unittest.TestCase):
+    """Pure observations only: these tests never call the SDK or provider."""
+    def test_active_17_field_slot_exact_integer_join_and_quantity(self):
+        from ci.subscription_observation import package_slot
+        link = dict(id=817, amount=1, used_quantity=0, available_quantity=1,
+                    usable=True, policy_bound=True, bind_on_create=True,
+                    synthetic_a=0, synthetic_b=0, synthetic_c=0, synthetic_d=0,
+                    synthetic_e=0, synthetic_f=0, synthetic_g=0, synthetic_h=0,
+                    synthetic_i=0, synthetic_j=0)
+        self.assertEqual(len(link), 17)
+        self.assertEqual(package_slot(link, 817), 'active-usable-observed')
+        self.assertEqual(package_slot(dict(link, id=True), 1), 'hold-id-join')
+        self.assertEqual(package_slot(dict(link, amount=True), 817), 'hold-quantity')
+        self.assertEqual(package_slot(dict(link, available_quantity=2), 817),
+                         'hold-quantity-inconsistent')
+        self.assertEqual(package_slot(dict(link, extra=0), 817), 'hold-unrecognized-shape')
+
+    def test_inactive_free_link_is_not_a_purchase_gap(self):
+        from ci.subscription_observation import package_slot
+        link = dict(id=818, amount=1, used_quantity=0, available_quantity=1,
+                    synthetic_a=0, synthetic_b=0, synthetic_c=0, synthetic_d=0,
+                    synthetic_e=0, synthetic_f=0, synthetic_g=0, synthetic_h=0,
+                    synthetic_i=0, synthetic_j=0, synthetic_k=0, synthetic_l=0,
+                    synthetic_m=0)
+        self.assertEqual(package_slot(link, 818, status='inactive'),
+                         'hold-inactive-free-link-do-not-buy')
+        self.assertEqual(package_slot(link, 818, status='scheduled'),
+                         'hold-inactive-free-link-do-not-buy')
+        self.assertEqual(package_slot(link, 818, status='expired'),
+                         'expired-observed-not-order-authority')
+        self.assertEqual(package_slot(link, 818, status='mystery'), 'hold-status-unknown')
+
+    def test_network_summary_needs_detail_and_bundled_child_pool_is_no_buy(self):
+        from ci.subscription_observation import classify_inventory, network_detail
+        summary = {'owner': {'uuid': 'synthetic-owner'}, 'uuid': 'synthetic-resource'}
+        self.assertEqual(classify_inventory(network_rows=[summary])['network'], ('detail-required',))
+        detail = {'owner': {'uuid': 'synthetic-owner'}, 'is_bundled': True,
+                  'subscription': {'id': 919, 'resource_uri': '/synthetic/child/'},
+                  'grantees': [], 'server': None, 'servers': [],
+                  'allocation_pools': [{'name': 'synthetic-pool'}]}
+        self.assertEqual(network_detail(detail, 'synthetic-owner', child_detail='not-found'),
+                         'bundled-observed-no-standalone-inference')
+        self.assertEqual(network_detail(detail, 'other-owner'), 'hold-wrong-owner')
+        self.assertEqual(network_detail(dict(detail, is_bundled='yes'), 'synthetic-owner'),
+                         'hold-bundle-unknown')
+        self.assertEqual(network_detail(dict(detail, grantees=None), 'synthetic-owner'),
+                         'hold-grantee-or-unknown')
+
+    def test_no_visible_match_never_means_permission_to_order(self):
+        from ci.subscription_observation import classify_inventory
+        result = classify_inventory()
+        self.assertEqual(result, {'package': 'no-visible-match', 'network': (),
+                                  'decision': 'observation-only-no-order-authority'})
+        duplicate = classify_inventory(package_links=[{}, {}])
+        self.assertEqual(duplicate['package'], 'hold-duplicate-links')
+        self.assertEqual(duplicate['decision'], 'observation-only-no-order-authority')
+
+    def test_pool_child_unknown_and_occupied_are_conservative(self):
+        from ci.subscription_observation import network_detail
+        base = {'owner': {'uuid': 'synthetic-owner'}, 'is_bundled': False,
+                'subscription': {'id': 920, 'resource_uri': '/synthetic/child/'},
+                'grantees': [], 'server': None, 'servers': [], 'allocation_pools': []}
+        self.assertEqual(network_detail(dict(base, allocation_pools=None), 'synthetic-owner'),
+                         'hold-pool-unknown')
+        self.assertEqual(network_detail(dict(base, servers=['occupied']), 'synthetic-owner'),
+                         'hold-attached-or-unknown')
+        self.assertEqual(network_detail(base, 'synthetic-owner', child_detail='unrecognized'),
+                         'hold-child-state-unknown')
+        self.assertEqual(network_detail(base, 'synthetic-owner'), 'unbundled-observed-not-authorizing')

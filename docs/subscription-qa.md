@@ -91,6 +91,36 @@ independently reviewed evidence; there is no force switch:
   `basic_s` → `vrouter_basic_s`, `basic_m` → `vrouter_basic_m`, `basic_l` →
   `vrouter_basic_l`. Shared dependencies are `ip` and `vlan` only.
 
+## Read-only grant observations (no authorization)
+
+`ci/subscription_observation.py` is an isolated pure classifier for sanitized,
+already-observed records. It makes no SDK calls and is deliberately not imported
+by the order/admission path. Its labels describe only visible facts and never
+mean permission to order, attach, renew, infer parent/child semantics, or certify
+isolation/custody. `no-visible-match` is not `missing` evidence and never grants
+order authority. Keep it separate from the reviewed `Evidence`/`Slot` pipeline.
+
+Provider observations vary by endpoint and timing. A package slot used in the
+current active observation had 17 fields; the observer conservatively requires
+that observed cardinality, joins the integer link ID exactly, and checks exact
+integer amount/used/available arithmetic (Python booleans are rejected). Do not
+copy private IDs or values into fixtures. An inactive or scheduled row with a
+free link is a hold, not a gap: wait for a separately authorized read; never
+re-purchase because activation appears delayed. Expired, full, inconsistent,
+unknown-status, duplicate, or unrecognized shapes are not order instructions.
+
+IP/VLAN summaries omit bundle indicators and subscription links, so ask an
+independently authorized owner to inspect detail before interpreting them. A
+detailed owned allocation observed with `is_bundled=true`, hidden child detail,
+and a nonempty allocation-pool summary is still a bundled observation; no
+standalone purchase can be inferred. A child-detail 404 does not establish
+absence, renewal behavior, parentage, or transferability. Wrong owner, unknown
+bundle state, missing pool evidence, grantees, attachment, malformed data, and
+unsupported child states remain holds. Even an explicitly unbundled, empty-pool
+observation is not attachment authority. Provider-specific variations and
+synthetic fixtures must not be conflated; current provider facts are summarized
+in the private dated report, not encoded as realistic identifiers here.
+
 ## Non-target resources
 
 The NEXT price catalogue distinguishes `intel_cpu`, `intel_mem`, `obj_nvme`,
