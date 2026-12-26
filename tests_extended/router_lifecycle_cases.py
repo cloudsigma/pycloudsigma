@@ -421,3 +421,62 @@ class Lifecycle(unittest.TestCase):
             return status, data
         self.p.alter = change
         self.block(3)
+
+
+class RouterObservation(unittest.TestCase):
+    def fixture(self):
+        return dict(type="basic", package="basic_s", subscription_id=17,
+                    state="started", status="running", registration_status="registered",
+                    config_status="in_sync", config_error_code=None, config_error=None,
+                    jobs=[], desired_configuration_version=2,
+                    applied_configuration_version=2)
+
+    def test_create_package_and_positive_integer_slot(self):
+        from ci.router_observation import valid_create_request
+        for package in ("basic_s", "basic_m", "basic_l"):
+            self.assertTrue(valid_create_request(package, {"type": package, "subscription_id": 17}))
+        for body in ({"type": "basic", "subscription_id": 17},
+                     {"type": "basic_s", "subscription_id": True},
+                     {"type": "basic_s", "subscription_id": 0}, {}):
+            self.assertFalse(valid_create_request("basic_s", body))
+        self.assertFalse(valid_create_request("unknown", {"type": "unknown", "subscription_id": 17}))
+        self.assertFalse(valid_create_request([], {"type": [], "subscription_id": 17}))
+
+    def test_pending_is_not_applied_and_status_codes_are_not_completion(self):
+        from ci.router_observation import classify_observation
+        pending = self.fixture()
+        pending.update(registration_status="unregistered", config_status="pending",
+                       config_error_code="ROUTER_NOT_READY", desired_configuration_version=0,
+                       applied_configuration_version=0)
+        self.assertEqual(classify_observation("basic_s", 17, 200, pending), "pending")
+        self.assertEqual(classify_observation("basic_s", 17, 201, self.fixture()), "not_ready")
+        self.assertEqual(classify_observation("basic_s", 17, 202, self.fixture()), "not_ready")
+        self.assertEqual(classify_observation("basic_s", 17, 503,
+                                              {"unavailable_reason": "apply_pending"}), "pending")
+
+    def test_applied_requires_exact_identity_idle_and_positive_equal_versions(self):
+        from ci.router_observation import classify_observation
+        self.assertEqual(classify_observation("basic_s", 17, 200, self.fixture()), "applied")
+        for change in ({"state": "stopped"}, {"state": "starting"}, {"status": "stopping"},
+                       {"subscription_id": 18}, {"type": "other"}, {"package": "basic_m"},
+                       {"jobs": [{"status": "running"}]}, {"config_error_code": "BROKEN"},
+                       {"config_error": "failure"}, {"desired_configuration_version": True},
+                       {"applied_configuration_version": 0}, {"applied_configuration_version": 1},
+                       {"config_status": "apply_pending"}, {"registration_status": "unregistered"}):
+            with self.subTest(change=change):
+                row = dict(self.fixture(), **change)
+                self.assertNotEqual(classify_observation("basic_s", 17, 200, row), "applied")
+
+    def test_missing_malformed_unknown_and_wrong_request_are_not_ready(self):
+        from ci.router_observation import classify_observation
+        for row in (None, {}, {"type": "basic"}):
+            self.assertEqual(classify_observation("basic_s", 17, 200, row), "not_ready")
+        for package, slot in (("unknown", 17), ("basic_s", True), ("basic_s", 0), ([], 17)):
+            self.assertNotEqual(classify_observation(package, slot, 200, self.fixture()), "applied")
+        bad = dict(self.fixture(), subscription_id=True)
+        self.assertEqual(classify_observation("basic_s", 17, 200, bad), "not_ready")
+        for status in (200.0, True):
+            self.assertEqual(classify_observation("basic_s", 17, status, self.fixture()), "not_ready")
+        for field, value in (("config_error", {}), ("config_error_code", 0)):
+            malformed = dict(self.fixture(), **{field: value})
+            self.assertEqual(classify_observation("basic_s", 17, 200, malformed), "pending")

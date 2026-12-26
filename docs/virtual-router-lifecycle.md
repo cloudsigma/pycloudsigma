@@ -98,6 +98,33 @@ actual service and traffic separately: sync does not establish a VPN session,
 WAN readiness or packet delivery. Do not infer the old configuration stopped
 forwarding just because a new apply failed.
 
+## Empirical readiness observation (not a guaranteed contract)
+
+In a bounded modern-router observation, explicit create requests used package
+values `basic_s`, `basic_m` or `basic_l` as `type`, with a positive integer
+`subscription_id`. The owner GET represented the returned router as
+`type="basic"` and exposed the selected size separately as `package`.
+Validate both exact values and the exact subscription before interpreting
+readiness. A create 201 or action 202 acknowledges a request; neither proves
+completion.
+
+Observed `started` / `running` did not mean configuration had applied: an
+unregistered, `pending` router at desired/applied version 0/0 with
+`ROUTER_NOT_READY` and no jobs was still pending. A service-capabilities 503
+with `apply_pending` likewise did not establish that a feature was disabled.
+These are observations, not universal API guarantees; classify an unknown,
+malformed or changed response conservatively and inspect it rather than
+assuming a feature or state.
+
+A pure CI observation helper can label a validated owner GET `applied` only
+when the router is exactly the requested basic package and subscription,
+`started` / `running`, registered, `in_sync`, idle (`jobs == []`), with no
+reported config error and equal positive integer desired/applied versions
+(booleans are not integers for this check). Any such label means only “ready
+to attempt a separate traffic test.” It is not evidence of packet delivery,
+reachability, or service correctness. The helper makes no requests, polls
+nothing, and authorizes no workflow.
+
 Public references: [lifecycle and editing](https://docs.cloudsigma.com/en/latest/virtualrouters.html#editing),
 [packages](https://docs.cloudsigma.com/en/latest/virtualrouters_packages.html),
 [HA](https://docs.cloudsigma.com/en/latest/virtualrouters_ha.html),
