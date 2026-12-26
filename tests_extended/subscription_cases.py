@@ -20,10 +20,11 @@ from ci.subscription_plan import (BASE, NETWORK, ROUTERS, SKUS, Evidence, Hold, 
                                   fingerprint, month_end, window, instant)
 from ci.subscription_sdk import Next, SingleSend, manual, pages, strict
 
-S, M, L, IP, VLAN = SKUS
+S, M, L = ROUTERS['basic_s'], ROUTERS['basic_m'], ROUTERS['basic_l']
+IP, VLAN = NETWORK
 ACCOUNT = str(UUID(int=200))
 PRICE = {key: format(Decimal(price), '.20f') for key, price in
-         zip(SKUS, ('0.0001', '0.0001', '0.0001', '1.875', '5'))}
+         zip(SKUS, ('0.0001', '0.0001', '0.0001', '1.875', '5'), strict=True)}
 
 
 def page(rows, offset=0, total=None):

@@ -601,6 +601,7 @@ class _CleanupEvidence:
         self.reason = 'sdk'
         if self.phase == 'delete_response':
             self.delete_status = self.status
+        return None
 
     def public(self):
         if (type(self.phase) is not str or self.phase not in (*self.responses, *self.responses.values())

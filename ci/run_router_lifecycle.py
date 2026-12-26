@@ -49,7 +49,7 @@ from ipaddress import IPv4Address, IPv4Network  # noqa: E402
 from time import monotonic  # noqa: E402
 
 import requests  # noqa: E402
-from cloudsigma import errors  # noqa: E402
+import cloudsigma.errors  # noqa: E402
 from cloudsigma.resource import Profile  # noqa: E402
 from cloudsigma.virtual_router import VirtualRouter  # noqa: E402
 
@@ -256,7 +256,7 @@ class Simulation(requests.Session):
             limit=2, offset=0, total_count=len(rows)))))
         snapshot.check(self.g, self.budget(), self.router)
         if not self.router:
-            return
+            return None
         row = singleton(self.call('get', self.router))
         expected = dict(definition(self.g), uuid=self.router, owner={'uuid': self.g.account})
         need(fingerprint({k: row[k] for k in expected}) == fingerprint(expected))
@@ -285,7 +285,7 @@ class Simulation(requests.Session):
         for _ in range(4):
             try:
                 self.call('get', self.router)
-            except errors.ClientError as exc:
+            except cloudsigma.errors.ClientError as exc:
                 need(exc.status_code == self.sdk.c.resp.status_code == 404)
                 first = decode(self.sdk.c.resp.content)
                 absence_error(first)
@@ -325,7 +325,7 @@ class Simulation(requests.Session):
             profile = self.call('resource_profile', self.router)
             try:
                 caps = self.call('service_capabilities', self.router)
-            except errors.ServerError as exc:
+            except cloudsigma.errors.ServerError as exc:
                 # A qualified pending response is not evidence of entitlement loss.
                 need(exc.status_code == 503 and decode(self.sdk.c.resp.content) == {
                     'code': 'SERVICE_CAPABILITIES_UNAVAILABLE', 'unavailable_reason': 'apply_pending'})
