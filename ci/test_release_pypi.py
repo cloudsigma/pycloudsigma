@@ -10,6 +10,7 @@ import tarfile
 from pathlib import Path
 from unittest.mock import patch
 import importlib.util
+import re
 
 _spec = importlib.util.spec_from_file_location(
     "release_pypi", Path(__file__).with_name("release_pypi.py")
@@ -81,6 +82,53 @@ class Tests(unittest.TestCase):
         guard = patch.object(socket, "socket", NoSocket)
         guard.start()
         self.addCleanup(guard.stop)
+
+    def test_required_qualification_steps_match_workflow_source(self):
+        # Independent literal expectations: verifier constants are not evidence.
+        required = {
+            ".github/workflows/offline.yml": {"offline": {
+                "Build and install exact SDK", "Offline finite suite",
+                "Offline extended suite", "Final release verifier offline controls",
+            }},
+            ".github/workflows/dev-closure.yml": {
+                "check-export": {"Test and verify offline Poetry export"},
+                "dev-closure": {"Guarded finite development-consumer checks"},
+            },
+            ".github/workflows/live-qa.yml": {
+                "read-only-smoke": {
+                    "Run authenticated read-only smoke checks", "Probe required read routes",
+                },
+                "owned-resource-lifecycle": {"Run owned tag and disposable-drive lifecycles"},
+            },
+        }
+        # Compare both sides with the independent expectations. A change to
+        # JOB_STEPS must not silently change the simulated evidence as well.
+        groups = {
+            "offline": ("offline", "offline"),
+            "check-export": ("package", "check-export"),
+            "dev-closure": ("package", "dev-closure"),
+            "read-only-smoke": ("live_qa", "Read-only next QA smoke"),
+            "owned-resource-lifecycle": ("live_qa", "Owned-resource CRUD lifecycle"),
+        }
+        root = Path(__file__).resolve().parents[1]
+        for workflow, jobs in required.items():
+            lines = (root / workflow).read_text().splitlines()
+            for job, labels in jobs.items():
+                kind, display = groups[job]
+                self.assertEqual(r.QUALIFIERS[kind][0], workflow)
+                matrix = job in ("offline", "dev-closure")
+                display_names = [f"{display} ({v})" for v in r.PYTHONS] if matrix else [display]
+                for name in display_names:
+                    self.assertEqual(r.JOB_STEPS[kind][name], labels, name)
+                start = next((i for i, line in enumerate(lines)
+                              if re.fullmatch(r"  " + re.escape(job) + r":", line)), None)
+                self.assertIsNotNone(start, f"missing job {job} in {workflow}")
+                end = next((i for i in range(start + 1, len(lines))
+                            if re.match(r"^  [A-Za-z0-9_-]+:", lines[i])), len(lines))
+                names = {m.group(1) for line in lines[start:end]
+                         if (m := re.match(r"^      - name: (.+)$", line))}
+                self.assertTrue(labels <= names,
+                                f"{workflow} job {job} missing named steps: {sorted(labels - names)}")
 
     def test_future_stable_positive_full_verification(self):
         m = self.m
