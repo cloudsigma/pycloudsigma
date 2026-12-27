@@ -1,10 +1,12 @@
 # SDK packaging and interpreter qualification
 
-SDK 3.1.0 targets CloudSigma API 2.0 and CPython **3.10–3.14**. Use a
-verified 3.1.0 wheel or source archive when that exact artifact is available;
-this source tree does not assert publication on PyPI or GitHub. The v3.0.0
-wheel remains the prior stable version, with its existing Python range and
-installation instructions in the [README](../README.md#install). The
+SDK 3.1.1 targets CloudSigma API 2.0 and CPython **3.10–3.14**. This is a
+QA-only patch after 3.1.0 with no functional API changes. Use a verified
+3.1.1 wheel or source archive when that exact artifact is available; this
+source tree does not assert publication on PyPI or GitHub. The 3.1.0 wheel
+is the rollback baseline; use the verified release asset and SHA-256
+instructions in the [README](../README.md#install). The older 3.0.0 wheel
+supports CPython 3.10–3.12 only. The
 historical PyPI 2.0.0 wheels are legacy 2.x distributions, not v3 install or
 rollback artifacts. The commands below are for maintainers and contributors.
 
@@ -63,7 +65,7 @@ sensitive data before publication; file allowlists cannot detect embedded secret
 
 ## Python 3.13 and 3.14 qualification (2026-12-24)
 
-The **3.1.0** source target is **CPython 3.10–3.14**. The v3.0.0 wheel and
+The **3.1.1** source target is **CPython 3.10–3.14**. The v3.0.0 wheel and
 tag require `>=3.10,<3.13`; do not override that restriction. Qualification
 must be tied to the exact source revision and artifacts under consideration.
 
@@ -101,16 +103,16 @@ other operating systems or other architectures.
 
 ## Upgrade, migration and rollback
 
-For an application already using the v3.0.0 wheel, first test the 3.1.0
+For an application already using the v3.1.0 wheel, first test the 3.1.1
 upgrade in a fresh virtual environment; never replace the environment used by
 the running application during rehearsal. Keep the existing application and
-pinned v3.0.0 dependencies available for rollback. The legacy PyPI 2.0.0 wheels
+pinned v3.1.0 dependencies available for rollback. The legacy PyPI 2.0.0 wheels
 are not v3 and cannot be used to install or upgrade this SDK.
 
 ```sh
 python3.12 -m venv .venv-3.1-rehearsal
 . .venv-3.1-rehearsal/bin/activate
-python -m pip install ./cloudsigma-3.1.0-py3-none-any.whl
+python -m pip install ./cloudsigma-3.1.1-py3-none-any.whl
 python -m pip check
 ```
 
@@ -119,12 +121,13 @@ does not claim availability on PyPI. Before migration, review
 [MIGRATION-3.md](../MIGRATION-3.md), especially the retired router bindings,
 transport policy and upload restrictions. Do not use Python 2 or Python 3
 older than 3.10 for v3; 3.0.0's wheel remains limited to Python 3.10–3.12.
-SDK 3.1.0 targets 3.10–3.14. Verify the exact wheel and its supported
+SDK 3.1.1 targets 3.10–3.14. Verify the exact wheel and its supported
 interpreter metadata before installation.
 
-To roll back, stop writes, reconcile outstanding operations, restore the
-previous application and its pinned v3.0.0 dependencies, then verify the
-restored environment. Rolling back software does not reverse API calls.
+To roll back from 3.1.1, stop writes, reconcile outstanding operations,
+restore the previous application and its pinned v3.1.0 dependencies, then
+verify the restored environment. Use the exact release wheel and checksum
+instructions in the [README](../README.md#install). Rolling back software does not reverse API calls.
 
 ## Release qualification and verification
 
@@ -136,12 +139,12 @@ the two files and hashes, provenance, index metadata, and a clean supported
 interpreter installation with `pip check` before documenting that publication
 or presenting install commands as a live public path.
 
-Document upgrade and migration from the v3.0.0 baseline, separately explain
+Document upgrade and rollback from the v3.1.0 baseline, separately explain
 the 2.x migration path, and give a rollback procedure that restores the prior
 application and pinned dependencies without suggesting that API writes can be
 reversed. Retain the migration guide's historical note that Python 2 and
 earlier Python 3 versions are no longer supported, as well as the README's
-PyPI 2.0.0 legacy advice; do not imply those versions are SDK 3.1.0.
+PyPI 2.0.0 legacy advice; do not imply those versions are SDK 3.1.1.
 
 Stop promotion if any required 3.10–3.14 qualification or cleanup gate is
 missing, if release authority or signing is unresolved, if an artifact/hash

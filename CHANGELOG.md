@@ -1,5 +1,13 @@
 # Release notes
 
+## 3.1.1
+
+CloudSigma API 2.0; CPython 3.10–3.14. This patch release contains QA and
+qualification fixes made after 3.1.0; it introduces no functional SDK API
+changes. Use a verified release artifact, or follow the local build steps in
+[packaging](docs/packaging.md). PyPI or GitHub availability is not implied by
+this source tree.
+
 ## 3.1.0
 
 CloudSigma API 2.0; CPython 3.10–3.14. Use the release's verified wheel or
