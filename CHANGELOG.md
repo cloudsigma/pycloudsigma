@@ -1,5 +1,13 @@
 # Release notes
 
+## 3.1.3
+
+Fresh packaging release of the 3.1.2 SDK source, with the same SDK
+functionality and dependencies. Targets CPython 3.10–3.14. Install only a
+verified 3.1.3 wheel or source archive; publication is not implied by this
+source tree. See [packaging](docs/packaging.md) for local qualification and
+rollback guidance.
+
 ## 3.1.2
 
 CloudSigma API 2.0; CPython 3.10–3.14. This patch corrects the
