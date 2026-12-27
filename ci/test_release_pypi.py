@@ -101,10 +101,25 @@ class Tests(unittest.TestCase):
                 "owned-resource-lifecycle": {"Run owned tag and disposable-drive lifecycles"},
             },
         }
+        # Compare both sides with the independent expectations. A change to
+        # JOB_STEPS must not silently change the simulated evidence as well.
+        groups = {
+            "offline": ("offline", "offline"),
+            "check-export": ("package", "check-export"),
+            "dev-closure": ("package", "dev-closure"),
+            "read-only-smoke": ("live_qa", "Read-only next QA smoke"),
+            "owned-resource-lifecycle": ("live_qa", "Owned-resource CRUD lifecycle"),
+        }
         root = Path(__file__).resolve().parents[1]
         for workflow, jobs in required.items():
             lines = (root / workflow).read_text().splitlines()
             for job, labels in jobs.items():
+                kind, display = groups[job]
+                self.assertEqual(r.QUALIFIERS[kind][0], workflow)
+                matrix = job in ("offline", "dev-closure")
+                display_names = [f"{display} ({v})" for v in r.PYTHONS] if matrix else [display]
+                for name in display_names:
+                    self.assertEqual(r.JOB_STEPS[kind][name], labels, name)
                 start = next((i for i, line in enumerate(lines)
                               if re.fullmatch(r"  " + re.escape(job) + r":", line)), None)
                 self.assertIsNotNone(start, f"missing job {job} in {workflow}")
