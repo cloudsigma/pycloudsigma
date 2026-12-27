@@ -1,11 +1,12 @@
 # Migrating from cloudsigma 2.x to v3
 
-**3.1.1** is a QA-only patch after 3.1.0; it changes no functional SDK API.
-The 3.1.0 release changed the SDK, not the API version. Keep your
+**3.1.2** corrects the release-qualification step contract and adds regression
+coverage (#127); it changes no SDK API or dependencies. The 3.1.0 release
+changed the SDK, not the API version. Keep your
 location's `/api/2.0/` base URL. Test in a fresh [virtual environment](README.md#install)
-with CPython 3.10–3.14 for 3.1.1. Python 2 and earlier Python 3 versions are
+with CPython 3.10–3.14 for 3.1.2. Python 2 and earlier Python 3 versions are
 no longer supported. The prior v3.0.0 artifact remains limited to Python
-3.10–3.12. Availability of a 3.1.1 artifact from PyPI or GitHub is not
+3.10–3.12. Availability of a 3.1.2 artifact from PyPI or GitHub is not
 asserted here; verify the source and artifact before installation.
 Keep the 2.x application, virtual environment, configuration and dependency
 pins intact. Compare bounded reads first. Before switching writers, stop the
@@ -14,9 +15,9 @@ back, stop the new workers, check outstanding operations again and restore
 the previous application and environment together. A package downgrade does
 not undo provider changes or restore retired services.
 
-### 3.1.0 runtime changes (also present in 3.1.1)
+### 3.1.0 runtime changes (also present in 3.1.2)
 
-For CPython 3.13 or 3.14, use a verified 3.1.1 artifact; do not override the
+For CPython 3.13 or 3.14, use a verified 3.1.2 artifact; do not override the
 v3.0.0 wheel’s Python restriction. Test the upgrade separately using the
 [packaging qualification steps](docs/packaging.md). To replace an unbounded status loop, supply a GET
 and an explicit desired-state predicate. Set request timeouts independently

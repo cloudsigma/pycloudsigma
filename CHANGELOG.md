@@ -1,5 +1,12 @@
 # Release notes
 
+## 3.1.2
+
+CloudSigma API 2.0; CPython 3.10–3.14. This patch corrects the
+release-qualification step contract and adds regression coverage (#127). It
+introduces no SDK API or dependency changes. Release availability is not
+implied by this source tree; use verified artifacts only.
+
 ## 3.1.1
 
 CloudSigma API 2.0; CPython 3.10–3.14. This patch release contains QA and
