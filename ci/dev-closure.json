@@ -2,7 +2,7 @@
   "inputs": {
     "ci/dev-requirements.lock": "9e431ba893e2ef6f2aebaa389579d5f2d563ba87e540804bbfae49a6bfaa36d7",
     "poetry.lock": "bf8d8569f2784497ebb3b688eb22069e85f1ae09660b7e4e587987c8dcb400bc",
-    "pyproject.toml": "7158439190aac112235671673b5054011fa3021634ed24f8f41cbc9402c16372"
+    "pyproject.toml": "05bf25d9f544ea8f9bf093db96159010ff55a8aa1aa251ecc6dc5085f70bfeb8"
   },
   "packages": {
     "bcrypt": "5.0.0",

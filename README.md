@@ -2,17 +2,16 @@
 
 Use `cloudsigma` to manage servers, drives, networks and subscriptions through
 [CloudSigma API 2.0](https://docs.cloudsigma.com/en/latest/). This guide covers
-**SDK 3.1.2**. The API version in URLs stays `2.0`.
+**SDK 3.1.3**. The API version in URLs stays `2.0`.
 
 [What's new](https://github.com/cloudsigma/pycloudsigma/blob/master/CHANGELOG.md) ·
 [Moving from 2.x](https://github.com/cloudsigma/pycloudsigma/blob/master/MIGRATION-3.md) ·
 [Operation and method index](https://github.com/cloudsigma/pycloudsigma/blob/master/api_contract/operations.csv)
 
-## SDK 3.1.2
+## SDK 3.1.3
 
-This patch corrects the release-qualification step contract and adds
-regression coverage (#127); it has no SDK API or dependency changes. The
-source targets **CPython 3.10–3.14**. See the
+This is a fresh packaging release of the 3.1.2 SDK source, with the same SDK
+functionality and dependencies. It targets **CPython 3.10–3.14**. See the
 [qualification steps](https://github.com/cloudsigma/pycloudsigma/blob/master/docs/packaging.md)
 and [synthetic field checks](https://github.com/cloudsigma/pycloudsigma/blob/master/docs/field-contracts.md).
 The 3.1.0 runtime additions remain: for state changes, issue the write once and use the
@@ -20,13 +19,12 @@ The 3.1.0 runtime additions remain: for state changes, issue the write once and 
 with explicit GET predicates. Try the
 [typed offline examples](https://github.com/cloudsigma/pycloudsigma/blob/master/examples/readiness_offline.py)
 with a locally built wheel. Those 3.1.0 runtime additions are **not** in the v3.0.0 artifacts.
-Use the 3.1.2 install path only when its exact release artifact is available
-from a source you have verified. This source tree does not assert that a
-3.1.2 artifact is currently published on PyPI or GitHub.
+Use an exact 3.1.3 release artifact only when available from a source you
+have verified; this source tree does not assert publication.
 
 ## Install
 
-For SDK 3.1.2, use a fresh virtual environment with CPython **3.10–3.14**
+For SDK 3.1.3, use a fresh virtual environment with CPython **3.10–3.14**
 and install the exact wheel from the verified release source. The following
 commands show the installed-wheel checks; substitute the actual local wheel
 filename. They do not download an artifact or claim one is available from
@@ -35,34 +33,34 @@ PyPI.
 ```sh
 python3.12 -m venv .venv
 . .venv/bin/activate
-python -m pip install ./cloudsigma-3.1.2-py3-none-any.whl
+python -m pip install ./cloudsigma-3.1.3-py3-none-any.whl
 python -m pip check
-python -c 'import cloudsigma; print(cloudsigma.__version__)'  # 3.1.2
+python -c 'import cloudsigma; print(cloudsigma.__version__)'  # 3.1.3
 ```
 
 If upgrading from 2.x, review the [breaking changes](https://github.com/cloudsigma/pycloudsigma/blob/master/MIGRATION-3.md)
 first, especially transport defaults and the removal of legacy routers.
 For users of the historical PyPI 2.0.0 distribution, note that it is a legacy
-2.x package, not SDK 3.1.2; do not use it as a v3 install or rollback path.
+2.x package, not SDK 3.1.3; do not use it as a v3 install or rollback path.
 
 Alternatively, **only if** [PyPI](https://pypi.org/project/cloudsigma/#history)
 lists this exact verified version, install with
-`python -m pip install 'cloudsigma==3.1.2'`. For a verified source archive,
-use `python -m pip install ./cloudsigma-3.1.2.tar.gz`. Confirm the artifact's
+`python -m pip install 'cloudsigma==3.1.3'`. For a verified source archive,
+use `python -m pip install ./cloudsigma-3.1.3.tar.gz`. Confirm the artifact's
 SHA-256 against the release notes before installing; do not infer a checksum
 from this source tree.
 
-To roll back from 3.1.2, use the verified 3.1.1 wheel from the
-[3.1.1 GitHub release](https://github.com/cloudsigma/pycloudsigma/releases/tag/v3.1.1).
+To roll back from 3.1.3, use the verified 3.1.2 wheel from the
+[3.1.2 GitHub release](https://github.com/cloudsigma/pycloudsigma/releases/tag/v3.1.2).
 Verify its SHA-256, then install it in a fresh environment:
 
 ```sh
-echo '34804ab1dfcb812786304251a0ac57334de5c7a1e2dfc7d3fa9c0f300e49e0e8  cloudsigma-3.1.1-py3-none-any.whl' | sha256sum --check -
-python3.12 -m venv .venv-3.1.1
-. .venv-3.1.1/bin/activate
-python -m pip install ./cloudsigma-3.1.1-py3-none-any.whl
+echo '8f4eb85b77a6a32ed68bc9e2c6afd1703a8c9037624f3643e63edffd792e60bf  cloudsigma-3.1.2-py3-none-any.whl' | sha256sum --check -
+python3.12 -m venv .venv-3.1.2
+. .venv-3.1.2/bin/activate
+python -m pip install ./cloudsigma-3.1.2-py3-none-any.whl
 python -m pip check
-python -c 'import cloudsigma; print(cloudsigma.__version__)'  # 3.1.1
+python -c 'import cloudsigma; print(cloudsigma.__version__)'  # 3.1.2
 ```
 
 The older 3.0.0 release supports CPython 3.10–3.12 only; do not use that
