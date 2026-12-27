@@ -32,33 +32,13 @@ jobs:
     permissions: {contents: read}
     outputs:
       manifest_digest: ${{ steps.digest.outputs.sha256 }}
-      recovery_digest: ${{ steps.recovery.outputs.sha256 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Identify the exact manifest without running package code
-        id: select
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$GITHUB_WORKFLOW_SHA" = "$GITHUB_SHA"
-          mode=normal
-          if [[ "$GITHUB_EVENT_NAME" = push ]]; then
-            file=releases/pypi/final.json
-            test -f "$file" && test ! -L "$file" || exit 1
-            if [[ "$(sha256sum "$file" | cut -d' ' -f1)" = '2b63cca34ecd2485939374a560b26dadac901de65ee7d0f3e19704fa397d4cfd' ]]; then
-              mode=source
-            else
-              # A changed 3.1.3 manifest must never fall back to ordinary publication.
-              python3 -I -S -B -c 'import json,sys; sys.exit(json.load(open(sys.argv[1], "rb"))["version"] == "3.1.3")' "$file"
-            fi
-          fi
-          echo "mode=$mode" >> "$GITHUB_OUTPUT"
       - name: Verify release and exact manifest against protected master
         id: digest
-        if: steps.select.outputs.mode == 'normal'
         env:
           VERIFY_ONLY: ${{ inputs.verify_only }}
           PYPI_PROMOTER_LOGIN: ${{ vars.PYPI_PROMOTER_LOGIN }}
@@ -74,19 +54,6 @@ jobs:
           fi
           python3 -I -S -B ci/release_pypi.py verify releases/pypi/final.json
           echo "sha256=$(sha256sum releases/pypi/final.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - name: Verify the rejected deployment and on-time source-only handoff
-        id: recovery
-        if: github.event_name == 'push' && steps.select.outputs.mode == 'source'
-        env:
-          PYPI_PROMOTER_LOGIN: ${{ vars.PYPI_PROMOTER_LOGIN }}
-          PYPI_PROMOTER_ID: ${{ vars.PYPI_PROMOTER_ID }}
-        run: |
-          set -euo pipefail
-          test "$(sha256sum ci/finish_pypi_313.py | cut -d' ' -f1)" = 'd483c49625650f0008f5691ce6484e9d5a255646ea3d591597c7f2c8ba60a907'
-          python3 -I -S -B ci/test_recover_pypi_313.py
-          python3 -I -S -B ci/test_finish_pypi_313.py
-          python3 -I -S -B ci/finish_pypi_313.py verify releases/pypi/final.json
-          echo 'sha256=2b63cca34ecd2485939374a560b26dadac901de65ee7d0f3e19704fa397d4cfd' >> "$GITHUB_OUTPUT"
   publish:
     needs: verify
     if: >-
@@ -97,22 +64,13 @@ jobs:
       github.triggering_actor == github.actor && vars.PYPI_PROMOTER_LOGIN != '' &&
       vars.PYPI_PROMOTER_ID != '' && vars.PYPI_PROMOTER_LOGIN != 'rjcloudsigma' &&
       vars.PYPI_PROMOTER_ID != '8023624' && github.actor == vars.PYPI_PROMOTER_LOGIN &&
-      github.actor_id == vars.PYPI_PROMOTER_ID &&
-      ((needs.verify.outputs.manifest_digest != '' &&
-        needs.verify.outputs.manifest_digest != '2b63cca34ecd2485939374a560b26dadac901de65ee7d0f3e19704fa397d4cfd' && needs.verify.outputs.recovery_digest == '') ||
-       (github.event.before != '0000000000000000000000000000000000000000' &&
-        github.actor == 'snowcrash-cs' && github.actor_id == '258657445' &&
-        needs.verify.outputs.manifest_digest == '' &&
-        needs.verify.outputs.recovery_digest == '2b63cca34ecd2485939374a560b26dadac901de65ee7d0f3e19704fa397d4cfd'))
+      github.actor_id == vars.PYPI_PROMOTER_ID && needs.verify.outputs.manifest_digest != ''
     environment: pypi
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions: {id-token: write}
-    env:
-      VERIFIER_SHA256: '5154f96152b2b23cee0bd995a7211b58c4800cc741e260164496db05e630cc9d'
     steps:
       - name: Recheck exact source and original release files after approval
-        if: needs.verify.outputs.manifest_digest != '' && needs.verify.outputs.recovery_digest == ''
         env:
           VERIFY_DIGEST: ${{ needs.verify.outputs.manifest_digest }}
           PYPI_PROMOTER_LOGIN: ${{ vars.PYPI_PROMOTER_LOGIN }}
@@ -127,7 +85,7 @@ jobs:
           assert re.fullmatch('[0-9a-f]{40}', sha) and sha == os.environ['GITHUB_WORKFLOW_SHA']
           dest = Path(os.environ['RUNNER_TEMP']) / 'release-check'
           dest.mkdir(mode=0o700)
-          for path, pin in [('ci/release_pypi.py', os.environ['VERIFIER_SHA256']),
+          for path, pin in [('ci/release_pypi.py', '5154f96152b2b23cee0bd995a7211b58c4800cc741e260164496db05e630cc9d'),
                             ('releases/pypi/final.json', os.environ['VERIFY_DIGEST'])]:
               conn = http.client.HTTPSConnection('raw.githubusercontent.com', timeout=15)
               conn.request('GET', '/cloudsigma/pycloudsigma/' + sha + '/' + path,
@@ -145,7 +103,6 @@ jobs:
           root="$RUNNER_TEMP/release-check"
           python3 -I -S -B "$root/release_pypi.py" split "$root/final.json" "$GITHUB_WORKSPACE/release-assets"
       - name: Publish verified wheel
-        if: needs.verify.outputs.manifest_digest != '' && needs.verify.outputs.recovery_digest == ''
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
         with:
           packages-dir: release-assets/wheel
@@ -153,7 +110,6 @@ jobs:
           verbose: false
           skip-existing: false
       - name: Require exact wheel-only state and rehash the sdist
-        if: needs.verify.outputs.manifest_digest != '' && needs.verify.outputs.recovery_digest == ''
         env:
           VERIFY_DIGEST: ${{ needs.verify.outputs.manifest_digest }}
         run: |
@@ -162,41 +118,7 @@ jobs:
           test "$(sha256sum "$root/release_pypi.py" | cut -d' ' -f1)" = '5154f96152b2b23cee0bd995a7211b58c4800cc741e260164496db05e630cc9d'
           test "$(sha256sum "$root/final.json" | cut -d' ' -f1)" = "$VERIFY_DIGEST"
           python3 -I -S -B "$root/release_pypi.py" wheel "$root/final.json" "$GITHUB_WORKSPACE/release-assets"
-      - name: Recheck 3.1.3 after approval and stage only its original source archive
-        id: stage313
-        if: >-
-          needs.verify.outputs.manifest_digest == '' &&
-          needs.verify.outputs.recovery_digest == '2b63cca34ecd2485939374a560b26dadac901de65ee7d0f3e19704fa397d4cfd'
-        env:
-          PYPI_PROMOTER_LOGIN: ${{ vars.PYPI_PROMOTER_LOGIN }}
-          PYPI_PROMOTER_ID: ${{ vars.PYPI_PROMOTER_ID }}
-        run: |
-          set -euo pipefail
-          umask 077
-          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_WORKFLOW_SHA" = "$GITHUB_SHA" ]]
-          root=$(mktemp -d "$RUNNER_TEMP/source-only.XXXXXXXX")
-          base=https://raw.githubusercontent.com/cloudsigma/pycloudsigma
-          # GET only. Never follow redirects, load unpinned code or retry publication.
-          fetch() {
-            local dest="$root/${2##*/}" status
-            status=$(curl -q --fail --silent --show-error --proto '=https' --noproxy '*' --max-time 20 \
-              --retry 3 --retry-all-errors --retry-max-time 65 --max-filesize 65536 \
-              --write-out '%{http_code}' "$base/$1/$2" -o "$dest")
-            test "$status" = 200
-            test "$(sha256sum "$dest" | cut -d' ' -f1)" = "$3"
-          }
-          fetch "$GITHUB_SHA" releases/pypi/final.json '2b63cca34ecd2485939374a560b26dadac901de65ee7d0f3e19704fa397d4cfd'
-          fetch "$GITHUB_SHA" ci/release_pypi.py "$VERIFIER_SHA256"
-          fetch "$GITHUB_SHA" ci/recover_pypi_313.py '9e5bd268489793d3103757d9a923fd5504666adf8ebaf48f26deaf35d5bef52b'
-          fetch "$GITHUB_SHA" ci/finish_pypi_313.py 'd483c49625650f0008f5691ce6484e9d5a255646ea3d591597c7f2c8ba60a907'
-          python3 -I -S -B "$root/finish_pypi_313.py" stage "$root/final.json" "$GITHUB_WORKSPACE/release-assets"
-          echo 'staged=source-only' >> "$GITHUB_OUTPUT"
       - name: Publish verified source distribution
-        if: >-
-          success() &&
-          ((needs.verify.outputs.manifest_digest != '' && needs.verify.outputs.recovery_digest == '') ||
-           (needs.verify.outputs.manifest_digest == '' && steps.stage313.outcome == 'success' &&
-            steps.stage313.outputs.staged == 'source-only' && needs.verify.outputs.recovery_digest == '2b63cca34ecd2485939374a560b26dadac901de65ee7d0f3e19704fa397d4cfd'))
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
         with:
           packages-dir: release-assets/sdist
@@ -212,7 +134,7 @@ jobs:
     steps:
       - name: Independent read-only index reconciliation
         env:
-          VERIFY_DIGEST: ${{ needs.verify.outputs.recovery_digest || needs.verify.outputs.manifest_digest }}
+          VERIFY_DIGEST: ${{ needs.verify.outputs.manifest_digest }}
         run: |
           set -euo pipefail
           umask 077
@@ -221,16 +143,8 @@ jobs:
           root=$(mktemp -d "$RUNNER_TEMP/reconcile.XXXXXXXX")
           for file in ci/release_pypi.py releases/pypi/final.json; do
             curl -q --fail --silent --show-error --proto '=https' --noproxy '*' --max-time 20 --max-filesize 65536 \
-              --retry 3 --retry-all-errors --retry-max-time 65 "$base/$file" -o "$root/${file##*/}"
+              "$base/$file" -o "$root/${file##*/}"
           done
           test "$(sha256sum "$root/release_pypi.py" | cut -d' ' -f1)" = '5154f96152b2b23cee0bd995a7211b58c4800cc741e260164496db05e630cc9d'
           test "$(sha256sum "$root/final.json" | cut -d' ' -f1)" = "$VERIFY_DIGEST"
-          # A new index entry can take longer than the initial 30-second read window.
-          # Repeat bounded, read-only reconciliation, never an upload.
-          for attempt in 1 2 3; do
-            if python3 -I -S -B "$root/release_pypi.py" complete "$root/final.json"; then
-              exit 0
-            fi
-            if [[ "$attempt" = 3 ]]; then exit 1; fi
-            sleep 15
-          done
+          python3 -I -S -B "$root/release_pypi.py" complete "$root/final.json"

@@ -2,8 +2,8 @@
 
 SDK 3.1.3 targets CloudSigma API 2.0 and CPython **3.10–3.14**. It is a
 fresh packaging release of the 3.1.2 SDK source, with the same SDK
-functionality and dependencies. Use a verified 3.1.3 wheel or source archive
-when available; this source tree does not assert publication. The 3.1.2 wheel
+functionality and dependencies. Both [PyPI distributions](https://pypi.org/project/cloudsigma/3.1.3/#files)
+match the [signed GitHub release](https://github.com/cloudsigma/pycloudsigma/releases/tag/v3.1.3). The 3.1.2 wheel
 is the rollback baseline; use the verified release asset and SHA-256
 instructions in the [README](../README.md#install).
 The older 3.0.0 wheel
@@ -117,8 +117,8 @@ python -m pip install ./cloudsigma-3.1.3-py3-none-any.whl
 python -m pip check
 ```
 
-This is an example for a locally supplied wheel from a verified source; it
-does not claim availability on PyPI. Before migration, review
+The example uses a downloaded wheel. For an index installation, replace the
+install command with `python -m pip install 'cloudsigma==3.1.3'`. Before migration, review
 [MIGRATION-3.md](../MIGRATION-3.md), especially the retired router bindings,
 transport policy and upload restrictions. Do not use Python 2 or Python 3
 older than 3.10 for v3; 3.0.0's wheel remains limited to Python 3.10–3.12.
@@ -129,6 +129,26 @@ To roll back from 3.1.3, stop writes, reconcile outstanding operations,
 restore the previous application and its pinned v3.1.2 dependencies, then
 verify the restored environment. Use the exact release wheel and checksum
 instructions in the [README](../README.md#install). Rolling back software does not reverse API calls.
+
+## Verified 3.1.3 artifacts
+
+The signed `v3.1.3` tag points to `b2607c8d94bf4c1b4b1cd99210c0a632e96e4e16`.
+Check the files you downloaded before installing. With both files in the
+current directory, run:
+
+```sh
+sha256sum --check <<'SHA256'
+b3f5039bc357024d6a72d0a1f28b63e6a67573920cbb95eda517a768f3cedd44  cloudsigma-3.1.3-py3-none-any.whl
+2b78faaa1a38451d1e3f75bf32bb13a86cb576305816f54dcf1ad1d3f2a5d8f1  cloudsigma-3.1.3.tar.gz
+SHA256
+```
+
+The [wheel provenance](https://pypi.org/integrity/cloudsigma/3.1.3/cloudsigma-3.1.3-py3-none-any.whl/provenance) and
+[source provenance](https://pypi.org/integrity/cloudsigma/3.1.3/cloudsigma-3.1.3.tar.gz/provenance) refer to separate
+publication runs. Both were verified against `cloudsigma/pycloudsigma`.
+The index install, downloaded wheel and build from the downloaded archive
+passed independent clean-environment checks on CPython 3.12.3. These checks
+are separate from the 3.10–3.14 CI matrix.
 
 ## Release qualification and verification
 

@@ -3,10 +3,11 @@
 ## 3.1.3
 
 Fresh packaging release of the 3.1.2 SDK source, with the same SDK
-functionality and dependencies. Targets CPython 3.10–3.14. Install only a
-verified 3.1.3 wheel or source archive; publication is not implied by this
-source tree. See [packaging](docs/packaging.md) for local qualification and
-rollback guidance.
+functionality and dependencies. Targets CPython 3.10–3.14. The wheel and
+source archive were published on [PyPI](https://pypi.org/project/cloudsigma/3.1.3/#files) and
+[GitHub](https://github.com/cloudsigma/pycloudsigma/releases/tag/v3.1.3) on 27 December 2026. Install with
+`python -m pip install 'cloudsigma==3.1.3'`. See [packaging](docs/packaging.md)
+for verification and rollback guidance.
 
 ## 3.1.2
 
