@@ -35,6 +35,13 @@ python -m pip check
 python -c 'import cloudsigma; print(cloudsigma.__version__)'  # 3.1.3
 ```
 
+To install the same wheel directly from GitHub, replace the `pip install` line
+above with this command. pip checks the wheel against the included SHA-256 hash.
+
+```sh
+python -m pip install 'https://github.com/cloudsigma/pycloudsigma/releases/download/v3.1.3/cloudsigma-3.1.3-py3-none-any.whl#sha256=b3f5039bc357024d6a72d0a1f28b63e6a67573920cbb95eda517a768f3cedd44'
+```
+
 If upgrading from 2.x, review the [breaking changes](https://github.com/cloudsigma/pycloudsigma/blob/master/MIGRATION-3.md)
 first, especially transport defaults and the removal of legacy routers.
 For users of the historical PyPI 2.0.0 distribution, note that it is a legacy
