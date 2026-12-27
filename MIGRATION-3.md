@@ -6,8 +6,10 @@ changed the SDK, not the API version. Keep your
 location's `/api/2.0/` base URL. Test in a fresh [virtual environment](README.md#install)
 with CPython 3.10–3.14 for 3.1.3. Python 2 and earlier Python 3 versions are
 no longer supported. The prior v3.0.0 artifact remains limited to Python
-3.10–3.12. Use only a verified 3.1.3 artifact when available; this source tree does not
-assert publication.
+3.10–3.12. Install [3.1.3 from PyPI](https://pypi.org/project/cloudsigma/3.1.3/#files) in the new
+environment with `python -m pip install 'cloudsigma==3.1.3'`, then run
+`python -m pip check`.
+
 Keep the 2.x application, virtual environment, configuration and dependency
 pins intact. Compare bounded reads first. Before switching writers, stop the
 old workers and reconcile in-flight operations by ID. If you need to roll

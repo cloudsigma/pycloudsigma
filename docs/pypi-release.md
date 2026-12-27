@@ -1,4 +1,30 @@
-# Future final SDK release automation
+# Final SDK release automation
+
+## 3.1.3 publication record
+
+Both [PyPI files](https://pypi.org/project/cloudsigma/3.1.3/#files) match the [signed GitHub release](https://github.com/cloudsigma/pycloudsigma/releases/tag/v3.1.3).
+The [wheel run](https://github.com/cloudsigma/pycloudsigma/actions/runs/52097798720) uploaded the wheel but stopped on
+an HTTP 404 during readback. A separate reconciliation request returned HTTP
+503. [PR #133](https://github.com/cloudsigma/pycloudsigma/pull/133) merged
+after its preflight deadline. The reviewer [rejected that deployment](https://github.com/cloudsigma/pycloudsigma/actions/runs/52117825196)
+before any publish step ran. The [source-only run](https://github.com/cloudsigma/pycloudsigma/actions/runs/52125406220)
+then published the original source archive without resubmitting the wheel.
+Both signatures, historical file hashes and clean installs were verified.
+See [artifact verification](packaging.md#verified-313-artifacts).
+
+These runs are historical evidence, not a procedure to repeat. Use the
+[protected NEXT preflight](next-pr-gate.md) immediately before merging;
+GitHub can still show a green status after the independent cutoff. If public
+indexes disagree, compare the project, version, Simple index and actual file
+bytes using read-only requests. Never retry a submission to test availability.
+
+The temporary recovery steps are not part of the ordinary publisher. Its
+verifier checks the public index up to four times, with delays of 0, 5, 10
+and 15 seconds. A read failure can therefore leave a partial release even
+when the upload succeeded. Follow the incident procedure below; the read
+window is not permission to repeat an upload.
+
+## Normal publication path
 
 This workflow is deliberately dormant until a distinct reviewed protected-master change introduces `releases/pypi/final.json`. No such manifest is included here. This implementation does not promote v3.0.0, any 2.x release, pre-release, alias, RC, tag event, draft, rerun, fork, PR, or manually requested publication. `workflow_dispatch` is verification-only (`verify_only=true`); it never enters the publish job. A future manifest-only push is the sole publication trigger.
 

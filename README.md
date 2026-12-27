@@ -19,21 +19,18 @@ The 3.1.0 runtime additions remain: for state changes, issue the write once and 
 with explicit GET predicates. Try the
 [typed offline examples](https://github.com/cloudsigma/pycloudsigma/blob/master/examples/readiness_offline.py)
 with a locally built wheel. Those 3.1.0 runtime additions are **not** in the v3.0.0 artifacts.
-Use an exact 3.1.3 release artifact only when available from a source you
-have verified; this source tree does not assert publication.
+The [PyPI 3.1.3 files](https://pypi.org/project/cloudsigma/3.1.3/#files) match the wheel and source archive
+on the [signed GitHub release](https://github.com/cloudsigma/pycloudsigma/releases/tag/v3.1.3).
 
 ## Install
 
-For SDK 3.1.3, use a fresh virtual environment with CPython **3.10–3.14**
-and install the exact wheel from the verified release source. The following
-commands show the installed-wheel checks; substitute the actual local wheel
-filename. They do not download an artifact or claim one is available from
-PyPI.
+Install the pinned release from PyPI in a fresh virtual environment with
+CPython **3.10–3.14**. This example uses Python 3.12:
 
 ```sh
 python3.12 -m venv .venv
 . .venv/bin/activate
-python -m pip install ./cloudsigma-3.1.3-py3-none-any.whl
+python -m pip install 'cloudsigma==3.1.3'
 python -m pip check
 python -c 'import cloudsigma; print(cloudsigma.__version__)'  # 3.1.3
 ```
@@ -43,12 +40,11 @@ first, especially transport defaults and the removal of legacy routers.
 For users of the historical PyPI 2.0.0 distribution, note that it is a legacy
 2.x package, not SDK 3.1.3; do not use it as a v3 install or rollback path.
 
-Alternatively, **only if** [PyPI](https://pypi.org/project/cloudsigma/#history)
-lists this exact verified version, install with
-`python -m pip install 'cloudsigma==3.1.3'`. For a verified source archive,
-use `python -m pip install ./cloudsigma-3.1.3.tar.gz`. Confirm the artifact's
-SHA-256 against the release notes before installing; do not infer a checksum
-from this source tree.
+For a manual install, download the wheel or source archive and compare its
+SHA-256 with the [release notes](https://github.com/cloudsigma/pycloudsigma/releases/tag/v3.1.3) before installing.
+Use `python -m pip install ./cloudsigma-3.1.3-py3-none-any.whl` for the wheel or
+`python -m pip install ./cloudsigma-3.1.3.tar.gz` to build from source.
+See the [PyPI release history](https://pypi.org/project/cloudsigma/#history) for older versions.
 
 To roll back from 3.1.3, use the verified 3.1.2 wheel from the
 [3.1.2 GitHub release](https://github.com/cloudsigma/pycloudsigma/releases/tag/v3.1.2).
